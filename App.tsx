@@ -1,13 +1,12 @@
+import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
-import { initDb } from './db';
-import NoteScreen from './app/NoteScreen';
-
-initDb();
+import MonthScreen from './app/MonthScreen';
 
 export default function App() {
   return (
     <SafeAreaProvider>
-      <NoteScreen />
+      <StatusBar style="auto" />
+      <MonthScreen />
     </SafeAreaProvider>
   );
 }
