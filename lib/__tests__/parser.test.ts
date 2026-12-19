@@ -179,6 +179,10 @@ describe('mese visualizzato diverso da oggi', () => {
   test('senza data → giorno 1 del mese visualizzato', () => {
     expect(p('pizza 12', TODAY, MARZO).date).toBe('2027-03-01');
   });
+  test('"il 5" già passato sulla pagina di questo mese → resta in questo mese', () => {
+    expect(p('affitto 400 il 5', TODAY, { y: 2026, m: 12 }).date).toBe('2026-12-05');
+  });
+
   test('"il 5" → il 5 del mese visualizzato', () => {
     expect(p('affitto 500 il 5', TODAY, MARZO).date).toBe('2027-03-05');
   });

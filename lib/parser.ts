@@ -143,11 +143,12 @@ export const toIso = (v: Ymd) =>
 export interface MonthRef { y: number; m: number }
 
 /**
- * "il 5": questo mese se non è ancora passato, altrimenti il prossimo.
- * Se sto guardando un altro mese, è il 5 di quel mese. Giorno oltre fine mese → ultimo giorno.
+ * "il 5" senza pagina del mese: questo mese se non è ancora passato, altrimenti il prossimo.
+ * Con la pagina del mese (view): sempre il 5 di quel mese. Giorno oltre fine mese → ultimo giorno.
  */
 function dayOfMonth(day: number, today: Ymd, view?: MonthRef): Ymd {
-  if (view && (view.y !== today.y || view.m !== today.m)) {
+  // Con la pagina del mese: "il 5" è sempre il 5 di quel mese, anche se è già passato.
+  if (view) {
     return { y: view.y, m: view.m, d: Math.min(day, daysInMonth(view.y, view.m)) };
   }
   let { y, m } = today;

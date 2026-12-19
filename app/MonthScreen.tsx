@@ -1,33 +1,156 @@
-// La pagina del mese. Per ora solo il titolo con ‹ ›.
-import { useState } from 'react';
-import { StyleSheet, useColorScheme, View } from 'react-native';
+// La pagina del mese: titolo con ‹ › e sotto una spesa per riga, come una nota.
+import { useCallback, useEffect, useRef, useState, type ComponentRef } from 'react';
+import {
+  AppState,
+  KeyboardAvoidingView,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  TextInput,
+  useColorScheme,
+} from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import MonthHeader from '../components/MonthHeader';
+import LineRow from '../components/LineRow';
+import { deleteLine, getLines, insertLine, monthKey, updateLineText, type Line } from '../db';
 import { addMonths, monthOf } from '../lib/months';
+import { parseLine, type MonthRef } from '../lib/parser';
+import { isPlanned, todayIso } from '../lib/status';
+
+/** "2026-12-19" → data locale a mezzogiorno (niente problemi di fuso). */
+const fromIso = (s: string) => {
+  const [y, m, d] = s.split('-').map(Number);
+  return new Date(y, m - 1, d, 12);
+};
+
+/** Riga mostrata quando la pagina è vuota: si salva appena si scrive qualcosa. */
+const DRAFT_ID = 0;
+
+/** Riga a schermo; k = chiave fissa per la riga nata dalla bozza. */
+type Shown = Line & { k?: string };
+type TextInputRef = ComponentRef<typeof TextInput>;
 
 export default function MonthScreen() {
   const dark = useColorScheme() === 'dark';
   const colors = dark
     ? { bg: '#000000', text: '#FFFFFF', dim: '#8E8E93' }
     : { bg: '#FFFFFF', text: '#000000', dim: '#8E8E93' };
-  const [month, setMonth] = useState(() => monthOf(new Date()));
+
+  const [month, setMonth] = useState<MonthRef>(() => monthOf(new Date()));
+  const [now, setNow] = useState(() => new Date());
+  const key = monthKey(month);
+  const [lines, setLines] = useState<Shown[]>(() => getLines(key));
+  const [loadedKey, setLoadedKey] = useState(key);
+  if (loadedKey !== key) {
+    // Cambio mese: carico le righe della nuova pagina.
+    setLoadedKey(key);
+    setLines(getLines(key));
+  }
+  const inputs = useRef(new Map<number, TextInputRef>());
+  // Riga su cui mettere il cursore appena compare.
+  const focusNext = useRef<number | null>(null);
+  const setFocusId = (id: number) => {
+    focusNext.current = id;
+  };
+
+  // Tornando nell'app (magari il giorno dopo) le previste scadute diventano pagate.
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (s) => {
+      if (s === 'active') setNow(new Date());
+    });
+    return () => sub.remove();
+  }, []);
+
+  const shown: Shown[] = lines.length
+    ? lines
+    : [{ id: DRAFT_ID, month: key, pos: 0, text: '', written: todayIso(now), k: 'draft' }];
+
+  const change = useCallback(
+    (line: Line, text: string) => {
+      const written = todayIso(new Date());
+      if (line.id === DRAFT_ID) {
+        const saved = insertLine(key, 0, text, written);
+        // Stessa chiave della bozza: la tastiera non si chiude mentre si scrive.
+        setLines([{ ...saved, k: 'draft' }]);
+        return;
+      }
+      updateLineText(line.id, text, written);
+      setLines((ls) => ls.map((l) => (l.id === line.id ? { ...l, text, written } : l)));
+    },
+    [key],
+  );
+
+  const addBelow = (index: number) => {
+    const written = todayIso(new Date());
+    if (!lines.length) {
+      // Invio sulla pagina vuota: salvo la riga vuota e ne apro un'altra sotto.
+      const first = insertLine(key, 0, '', written);
+      const second = insertLine(key, 1, '', written);
+      setLines([first, second]);
+      setFocusId(second.id);
+      return;
+    }
+    const saved = insertLine(key, index + 1, '', written);
+    setLines(getLines(key));
+    setFocusId(saved.id);
+  };
+
+  const removeEmpty = (index: number) => {
+    if (index === 0 || !lines.length) return; // la prima riga resta
+    deleteLine(lines[index].id);
+    const prev = lines[index - 1];
+    setLines(getLines(key));
+    setFocusId(prev.id);
+  };
+
+  const colorOf = (l: Line) =>
+    isPlanned(parseLine(l.text, fromIso(l.written), month), now) ? colors.dim : colors.text;
 
   return (
     <SafeAreaView style={[styles.screen, { backgroundColor: colors.bg }]}>
-      <View style={styles.page}>
-        <MonthHeader
-          month={month}
-          color={colors.text}
-          dim={colors.dim}
-          onPrev={() => setMonth((v) => addMonths(v, -1))}
-          onNext={() => setMonth((v) => addMonths(v, 1))}
-        />
-      </View>
+      <KeyboardAvoidingView style={styles.screen} behavior="padding">
+        <ScrollView contentContainerStyle={styles.page} keyboardShouldPersistTaps="handled">
+          <MonthHeader
+            month={month}
+            color={colors.text}
+            dim={colors.dim}
+            onPrev={() => setMonth((v) => addMonths(v, -1))}
+            onNext={() => setMonth((v) => addMonths(v, 1))}
+          />
+          {shown.map((l, i) => (
+            <LineRow
+              key={l.k ?? l.id}
+              ref={(r) => {
+                if (!r) {
+                  inputs.current.delete(l.id);
+                  return;
+                }
+                inputs.current.set(l.id, r);
+                if (focusNext.current === l.id) {
+                  focusNext.current = null;
+                  r.focus();
+                }
+              }}
+              text={l.text}
+              color={colorOf(l)}
+              onChangeText={(t) => change(l, t)}
+              onSubmit={() => addBelow(i)}
+              onBackspaceEmpty={() => removeEmpty(i)}
+            />
+          ))}
+          {/* Tocco sotto l'ultima riga: si scrive lì, come in Note. */}
+          <Pressable
+            style={styles.rest}
+            onPress={() => inputs.current.get(shown[shown.length - 1].id)?.focus()}
+          />
+        </ScrollView>
+      </KeyboardAvoidingView>
     </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
   screen: { flex: 1 },
-  page: { paddingHorizontal: 20, paddingTop: 8 },
+  page: { flexGrow: 1, paddingHorizontal: 20, paddingTop: 8 },
+  rest: { flexGrow: 1, minHeight: 200 },
 });
