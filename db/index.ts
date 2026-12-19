@@ -1,7 +1,7 @@
 // Database locale: le righe di ogni pagina del mese.
 import { openDatabaseSync } from 'expo-sqlite';
 import type { MonthRef } from '../lib/parser';
-import { occurrences, type Unit } from '../lib/series';
+import { occurrences, type SeriesRule, type Unit } from '../lib/series';
 
 // File nuovo: i dati della vecchia versione restano dove sono, non vengono toccati.
 const db = openDatabaseSync('spese-v2.db');
@@ -64,6 +64,13 @@ export function initDb() {
     db.execSync(`
       CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
       PRAGMA user_version = 3;
+    `);
+  }
+  if (v < 4) {
+    // repeat_manual = la ripetizione l'ha scelta il menu del ↻: le parole "ogni mese"… nel testo non la cambiano più.
+    db.execSync(`
+      ALTER TABLE lines ADD COLUMN repeat_manual INTEGER NOT NULL DEFAULT 0;
+      PRAGMA user_version = 4;
     `);
   }
 }
@@ -152,6 +159,19 @@ function dropFutureCopies(seriesId: number, rootId: number, today: string) {
 export function syncSeries(line: Line, info: RepeatInfo, today: string) {
   const s = line.seriesId === null ? null : db.getFirstSync<SeriesRow>('SELECT * FROM series WHERE id = ?', line.seriesId);
   if (s && (s.root_id !== line.id || s.end_month !== null)) return; // ripetizione (cambia solo lei) o fissa già fermata
+  const manual = db.getFirstSync<{ m: number }>('SELECT repeat_manual AS m FROM lines WHERE id = ?', line.id)?.m === 1;
+  if (manual && info.recurring) {
+    // Ripetizione scelta dal menu: dal testo prendo solo testo e giorno.
+    if (!s) return;
+    db.withTransactionSync(() => {
+      dropFutureCopies(s.id, line.id, today);
+      db.runSync('UPDATE series SET text = ?, start_date = ? WHERE id = ?', line.text, info.date, s.id);
+      prelog(s.id, { startDate: info.date, every: s.every, unit: toUnit(s.unit) }, today);
+    });
+    return;
+  }
+  // Tolte le parole "ogni…": da qui in poi il testo torna a decidere.
+  if (manual) db.runSync('UPDATE lines SET repeat_manual = 0 WHERE id = ?', line.id);
   db.withTransactionSync(() => {
     if (!s) {
       if (!info.recurring) return;
@@ -171,6 +191,50 @@ export function syncSeries(line: Line, info: RepeatInfo, today: string) {
     dropFutureCopies(s.id, line.id, today);
     db.runSync('UPDATE series SET text = ?, every = ?, unit = ?, start_date = ? WHERE id = ?',
       line.text, info.every, info.unit, info.date, s.id);
+    prelog(s.id, { startDate: info.date, every: info.every, unit: info.unit }, today);
+  });
+}
+
+const toUnit = (u: string): Unit => (u === 'week' ? 'week' : 'month');
+
+/** Segna come già fatte le volte fino a oggi della regola: cambiandola non spuntano ripetizioni nel passato. */
+function prelog(seriesId: number, rule: SeriesRule, today: string) {
+  for (const d of occurrences(rule, today.slice(0, 7))) {
+    if (d <= today) db.runSync('INSERT OR IGNORE INTO series_log (series_id, date) VALUES (?, ?)', seriesId, d);
+  }
+}
+
+/** Come si ripete una spesa fissa; active = false se è stata fermata. */
+export interface SeriesInfo { every: number; unit: Unit; active: boolean }
+
+export function getSeriesInfo(seriesId: number): SeriesInfo | null {
+  const s = db.getFirstSync<SeriesRow>('SELECT * FROM series WHERE id = ?', seriesId);
+  return s ? { every: s.every, unit: toUnit(s.unit), active: s.end_month === null } : null;
+}
+
+/** Menu del ↻: nuova regola (riparte anche se era fermata). Le ripetizioni future si rifanno. */
+export function setSeriesRule(seriesId: number, every: number, unit: Unit, today: string) {
+  const s = db.getFirstSync<SeriesRow>('SELECT * FROM series WHERE id = ?', seriesId);
+  if (!s) return;
+  db.withTransactionSync(() => {
+    dropFutureCopies(s.id, s.root_id, today);
+    db.runSync('UPDATE series SET every = ?, unit = ?, end_month = NULL WHERE id = ?', every, unit, s.id);
+    db.runSync('UPDATE lines SET repeat_manual = 1, series_id = ? WHERE id = ?', s.id, s.root_id);
+    prelog(s.id, { startDate: s.start_date, every, unit }, today);
+  });
+}
+
+/**
+ * Menu del ↻: "Ferma" = niente più ripetizioni da oggi, le righe restano fisse (↻);
+ * "Non si ripete" (keepFixed = false) = la prima riga torna normale, senza ↻.
+ */
+export function stopSeries(seriesId: number, today: string, keepFixed: boolean) {
+  const s = db.getFirstSync<SeriesRow>('SELECT * FROM series WHERE id = ?', seriesId);
+  if (!s) return;
+  db.withTransactionSync(() => {
+    stopSeriesRow(s.id, s.root_id, today);
+    db.runSync('UPDATE lines SET repeat_manual = 1 WHERE id = ?', s.root_id);
+    if (!keepFixed) db.runSync('UPDATE lines SET series_id = NULL WHERE id = ?', s.root_id);
   });
 }
 
@@ -179,7 +243,7 @@ export function ensureSeries(upTo: string) {
   db.withTransactionSync(() => {
     for (const s of db.getAllSync<SeriesRow>('SELECT * FROM series WHERE end_month IS NULL')) {
       const done = new Set(db.getAllSync<{ date: string }>('SELECT date FROM series_log WHERE series_id = ?', s.id).map((r) => r.date));
-      for (const date of occurrences({ startDate: s.start_date, every: s.every, unit: s.unit === 'week' ? 'week' : 'month' }, upTo)) {
+      for (const date of occurrences({ startDate: s.start_date, every: s.every, unit: toUnit(s.unit) }, upTo)) {
         if (done.has(date)) continue;
         const month = date.slice(0, 7);
         db.runSync('UPDATE lines SET pos = pos + 1 WHERE month = ?', month);

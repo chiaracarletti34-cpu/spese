@@ -1,6 +1,6 @@
 // Una riga della pagina: testo libero, in grigio se la spesa è prevista, ↻ se è fissa.
 import type { ComponentRef, Ref } from 'react';
-import { StyleSheet, Text, TextInput, View } from 'react-native';
+import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 
 interface Props {
   ref?: Ref<ComponentRef<typeof TextInput>>;
@@ -15,12 +15,14 @@ interface Props {
   onEndEdit: () => void;
   /** Spesa fissa: ↻ a destra. */
   fixed: boolean;
+  /** Tocco sul ↻: menu della ripetizione. */
+  onRepeatPress: () => void;
   dim: string;
   /** Data breve ("05/12") a destra; null = niente (note senza importo). */
   date: string | null;
 }
 
-export default function LineRow({ ref, text, color, onChangeText, onSubmit, onBackspaceEmpty, onEndEdit, fixed, dim, date }: Props) {
+export default function LineRow({ ref, text, color, onChangeText, onSubmit, onBackspaceEmpty, onEndEdit, fixed, onRepeatPress, dim, date }: Props) {
   return (
     <View style={styles.row}>
       <TextInput
@@ -38,7 +40,11 @@ export default function LineRow({ ref, text, color, onChangeText, onSubmit, onBa
         returnKeyType="default"
       />
       {date && <Text style={[styles.date, { color: dim }]}>{date}</Text>}
-      {fixed && <Text style={[styles.repeat, { color: dim }]}>↻</Text>}
+      {fixed && (
+        <Pressable onPress={onRepeatPress} hitSlop={10} accessibilityLabel="Ripeti">
+          <Text style={[styles.repeat, { color: dim }]}>↻</Text>
+        </Pressable>
+      )}
     </View>
   );
 }

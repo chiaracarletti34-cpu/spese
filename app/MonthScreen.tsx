@@ -1,6 +1,7 @@
 // La pagina del mese: titolo con ‹ › e sotto una spesa per riga, come una nota.
 import { useCallback, useEffect, useRef, useState, type ComponentRef } from 'react';
 import {
+  ActionSheetIOS,
   Alert,
   AppState,
   KeyboardAvoidingView,
@@ -15,8 +16,9 @@ import MonthHeader from '../components/MonthHeader';
 import LineRow from '../components/LineRow';
 import Totals from '../components/Totals';
 import DetailSheet from '../components/DetailSheet';
+import RepeatMenu, { type RepeatPick } from '../components/RepeatMenu';
 import {
-  deleteLine, ensureSeries, getBalance, getLines, setBalance, insertLine, monthKey, syncSeries, updateLineText, updateSeriesCopyText, type Line,
+  deleteLine, ensureSeries, getBalance, getLines, getSeriesInfo, setBalance, setSeriesRule, stopSeries, insertLine, monthKey, syncSeries, updateLineText, updateSeriesCopyText, type Line, type SeriesInfo,
 } from '../db';
 import { addMonths, monthOf } from '../lib/months';
 import { parseLine, type MonthRef } from '../lib/parser';
@@ -25,6 +27,7 @@ import { monthTotals } from '../lib/totals';
 import { formatShortDate } from '../lib/format';
 import { monthBreakdown, type Which } from '../lib/breakdown';
 import { balanceAtEnd, parseBalance } from '../lib/balance';
+import { customRule, type CustomUnit } from '../lib/repeat';
 
 const DETAIL_TITLE: Record<Which, string> = { spent: 'Speso', toPay: 'Da pagare', total: 'Totale' };
 
@@ -61,6 +64,8 @@ export default function MonthScreen() {
   const [now, setNow] = useState(() => new Date());
   // Numero toccato in alto: apre il foglio col dettaglio.
   const [detail, setDetail] = useState<Which | null>(null);
+  // Spesa fissa di cui è aperto il menu del ↻.
+  const [repeatFor, setRepeatFor] = useState<(SeriesInfo & { seriesId: number }) | null>(null);
   const [balance, setBalanceState] = useState<number | null>(() => getBalance());
   const key = monthKey(month);
   const [lines, setLines] = useState<Shown[]>(() => loadPage(key));
@@ -165,6 +170,59 @@ export default function MonthScreen() {
     return balanceAtEnd(balance, pages, now);
   };
 
+  const openRepeat = (seriesId: number) => {
+    const info = getSeriesInfo(seriesId);
+    if (info) setRepeatFor({ ...info, seriesId });
+  };
+
+  const pickRepeat = (p: RepeatPick) => {
+    if (!repeatFor) return;
+    const { seriesId, every } = repeatFor;
+    const today = todayIso(new Date());
+    setRepeatFor(null);
+    if (p.kind === 'custom') {
+      // Dopo la chiusura del menu: prima ogni quante settimane/mesi/anni, poi il numero.
+      setTimeout(() => askCustom(seriesId, every), 400);
+      return;
+    }
+    if (p.kind === 'rule') setSeriesRule(seriesId, p.rule.every, p.rule.unit, today);
+    else stopSeries(seriesId, today, p.kind === 'stop');
+    setLines(loadPage(key));
+  };
+
+  const askCustom = (seriesId: number, every: number) => {
+    const units: CustomUnit[] = ['week', 'month', 'year'];
+    const words = ['settimane', 'mesi', 'anni'];
+    ActionSheetIOS.showActionSheetWithOptions(
+      { title: 'Ripeti ogni…', options: ['Settimane', 'Mesi', 'Anni', 'Annulla'], cancelButtonIndex: 3 },
+      (i) => {
+        if (i > 2) return;
+        Alert.prompt(
+          'Personalizza',
+          `Ogni quanti ${words[i]}?`,
+          [
+            { text: 'Annulla', style: 'cancel' },
+            {
+              text: 'Salva',
+              onPress: (v?: string) => {
+                const rule = customRule(v ?? '', units[i]);
+                if (!rule) {
+                  Alert.alert('Numero non valido', 'Scrivi un numero da 1 a 99');
+                  return;
+                }
+                setSeriesRule(seriesId, rule.every, rule.unit, todayIso(new Date()));
+                setLines(loadPage(key));
+              },
+            },
+          ],
+          'plain-text',
+          String(units[i] === 'year' ? Math.max(1, Math.round(every / 12)) : every),
+          'number-pad',
+        );
+      },
+    );
+  };
+
   const editBalance = () => {
     Alert.prompt(
       'Saldo sul conto',
@@ -230,6 +288,7 @@ export default function MonthScreen() {
               onBackspaceEmpty={() => removeEmpty(i)}
               onEndEdit={() => endEdit(l)}
               fixed={l.seriesId !== null}
+              onRepeatPress={() => l.seriesId !== null && openRepeat(l.seriesId)}
               dim={colors.dim}
               date={dateOf(l)}
             />
@@ -241,6 +300,12 @@ export default function MonthScreen() {
           />
         </ScrollView>
       </KeyboardAvoidingView>
+      <RepeatMenu
+        current={repeatFor}
+        onPick={pickRepeat}
+        onClose={() => setRepeatFor(null)}
+        colors={colors}
+      />
       <DetailSheet
         title={detail && DETAIL_TITLE[detail]}
         total={detail ? totals[detail] : 0}
