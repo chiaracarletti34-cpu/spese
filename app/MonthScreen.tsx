@@ -4,11 +4,14 @@ import {
   ActionSheetIOS,
   Alert,
   AppState,
+  Keyboard,
   KeyboardAvoidingView,
   Pressable,
   ScrollView,
   StyleSheet,
+  Text,
   TextInput,
+  View,
   useColorScheme,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -20,8 +23,9 @@ import RepeatMenu, { type RepeatPick } from '../components/RepeatMenu';
 import ReminderMenu from '../components/ReminderMenu';
 import { getReminderConfig, rescheduleAll, setReminderConfig } from '../lib/notifications';
 import type { ReminderConfig } from '../lib/reminders';
+import { moveSelected, rangeIndexes } from '../lib/selection';
 import {
-  deleteLine, ensureSeries, getBalance, getLines, getSeriesInfo, setBalance, setSeriesRule, stopSeries, insertLine, monthKey, syncSeries, updateLineText, updateSeriesCopyText, type Line, type SeriesInfo,
+  deleteLine, ensureSeries, getBalance, getLines, getSeriesInfo, setBalance, setSeriesRule, stopSeries, insertLine, monthKey, setOrder, syncSeries, updateLineText, updateSeriesCopyText, type Line, type SeriesInfo,
 } from '../db';
 import { addMonths, monthOf } from '../lib/months';
 import { parseLine, type MonthRef } from '../lib/parser';
@@ -31,6 +35,21 @@ import { formatShortDate } from '../lib/format';
 import { monthBreakdown, type Which } from '../lib/breakdown';
 import { balanceAtEnd, parseBalance } from '../lib/balance';
 import { customRule, type CustomUnit } from '../lib/repeat';
+
+/** Pressione lunga che avvia la selezione, e movimento oltre il quale è uno scorrimento. */
+const LONG_PRESS_MS = 450;
+const MOVE_TOLERANCE = 10;
+
+/** Dito sulle righe: dove è partito, se sta trascinando la selezione e da quale riga. */
+interface Press {
+  x: number;
+  y: number;
+  moved: boolean;
+  dragging: boolean;
+  anchor: number;
+  before: Set<number>;
+  timer: ReturnType<typeof setTimeout> | null;
+}
 
 const DETAIL_TITLE: Record<Which, string> = { spent: 'Speso', toPay: 'Da pagare', total: 'Totale' };
 
@@ -71,6 +90,9 @@ export default function MonthScreen() {
   const [repeatFor, setRepeatFor] = useState<(SeriesInfo & { seriesId: number }) | null>(null);
   // Menu della campanella aperto (con l'impostazione attuale).
   const [reminder, setReminder] = useState<ReminderConfig | null>(null);
+  // Righe selezionate (tieni premuto e scorri); null = non si sta selezionando.
+  const [selected, setSelected] = useState<Set<number> | null>(null);
+  const [scrollEnabled, setScrollEnabled] = useState(true);
   const [balance, setBalanceState] = useState<number | null>(() => getBalance());
   const key = monthKey(month);
   const [lines, setLines] = useState<Shown[]>(() => loadPage(key));
@@ -78,6 +100,7 @@ export default function MonthScreen() {
   if (loadedKey !== key) {
     // Cambio mese: carico le righe della nuova pagina.
     setLoadedKey(key);
+    setSelected(null);
     setLines(loadPage(key));
   }
   const inputs = useRef(new Map<number, TextInputRef>());
@@ -262,10 +285,109 @@ export default function MonthScreen() {
     );
   };
 
+  // ---------- Selezione: tieni premuto una riga e scorri ----------
+  const rowsRef = useRef<ComponentRef<typeof View>>(null);
+  const rowsTop = useRef(0);
+  const rowBox = useRef(new Map<number, { y: number; h: number }>());
+  const press = useRef<Press | null>(null);
+
+  /** Riga sotto il dito (pageY sullo schermo). */
+  const rowAt = (pageY: number) => {
+    const y = pageY - rowsTop.current;
+    let found = 0;
+    for (let i = 0; i < lines.length; i++) {
+      const b = rowBox.current.get(i);
+      if (b && y >= b.y) found = i;
+    }
+    return found;
+  };
+
+  const onTouchStart = (pageX: number, pageY: number) => {
+    if (!lines.length) return;
+    rowsRef.current?.measureInWindow((_, y) => {
+      rowsTop.current = y;
+    });
+    const p: Press = { x: pageX, y: pageY, moved: false, dragging: false, anchor: 0, before: new Set(selected ?? []), timer: null };
+    p.timer = setTimeout(() => {
+      if (p.moved) return;
+      Keyboard.dismiss();
+      p.dragging = true;
+      p.anchor = rowAt(p.y);
+      setScrollEnabled(false);
+      setSelected(new Set([...p.before, lines[p.anchor].id]));
+    }, LONG_PRESS_MS);
+    press.current = p;
+  };
+
+  const onTouchMove = (pageX: number, pageY: number) => {
+    const p = press.current;
+    if (!p) return;
+    if (!p.dragging) {
+      if (Math.abs(pageX - p.x) > MOVE_TOLERANCE || Math.abs(pageY - p.y) > MOVE_TOLERANCE) {
+        p.moved = true;
+        if (p.timer) clearTimeout(p.timer);
+      }
+      return;
+    }
+    const ids = rangeIndexes(p.anchor, rowAt(pageY)).map((i) => lines[i].id);
+    setSelected(new Set([...p.before, ...ids]));
+  };
+
+  const onTouchEnd = (cancelled: boolean) => {
+    const p = press.current;
+    press.current = null;
+    if (!p) return;
+    if (p.timer) clearTimeout(p.timer);
+    if (p.dragging) {
+      setScrollEnabled(true);
+      return;
+    }
+    // In selezione, un tocco aggiunge o toglie la riga.
+    if (!cancelled && !p.moved && selected) {
+      const id = lines[rowAt(p.y)].id;
+      const next = new Set(selected);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      setSelected(next);
+    }
+  };
+
+  const moveSelection = (dir: -1 | 1) => {
+    if (!selected?.size) return;
+    setOrder(key, moveSelected(lines.map((l) => l.id), selected, dir));
+    setLines(getLines(key));
+  };
+
+  const deleteSelection = () => {
+    if (!selected?.size) return;
+    const n = selected.size;
+    Alert.alert(n === 1 ? 'Eliminare 1 riga?' : `Eliminare ${n} righe?`, undefined, [
+      { text: 'Annulla', style: 'cancel' },
+      {
+        text: 'Elimina',
+        style: 'destructive',
+        onPress: () => {
+          const today = todayIso(new Date());
+          for (const id of selected) deleteLine(id, today);
+          setSelected(null);
+          setLines(loadPage(key));
+          rescheduleAll();
+        },
+      },
+    ]);
+  };
+
+  const highlight = dark ? 'rgba(10,132,255,0.35)' : 'rgba(0,122,255,0.18)';
+  const none = !selected?.size;
+
   return (
     <SafeAreaView style={[styles.screen, { backgroundColor: colors.bg }]}>
       <KeyboardAvoidingView style={styles.screen} behavior="padding">
-        <ScrollView contentContainerStyle={styles.page} keyboardShouldPersistTaps="handled">
+        <ScrollView
+          contentContainerStyle={[styles.page, selected && styles.pageSelecting]}
+          keyboardShouldPersistTaps="handled"
+          scrollEnabled={scrollEnabled}
+        >
           <MonthHeader
             month={month}
             color={colors.text}
@@ -281,6 +403,13 @@ export default function MonthScreen() {
             line={colors.line}
             onPress={setDetail}
           />
+          <View
+            ref={rowsRef}
+            onTouchStart={(e) => onTouchStart(e.nativeEvent.pageX, e.nativeEvent.pageY)}
+            onTouchMove={(e) => onTouchMove(e.nativeEvent.pageX, e.nativeEvent.pageY)}
+            onTouchEnd={() => onTouchEnd(false)}
+            onTouchCancel={() => onTouchEnd(true)}
+          >
           {shown.map((l, i) => (
             <LineRow
               key={l.k ?? l.id}
@@ -305,15 +434,35 @@ export default function MonthScreen() {
               onRepeatPress={() => l.seriesId !== null && openRepeat(l.seriesId)}
               dim={colors.dim}
               date={dateOf(l)}
+              selecting={selected !== null}
+              highlight={selected?.has(l.id) ? highlight : null}
+              onLayout={(e) => rowBox.current.set(i, { y: e.nativeEvent.layout.y, h: e.nativeEvent.layout.height })}
             />
           ))}
+          </View>
           {/* Tocco sotto l'ultima riga: si scrive lì, come in Note. */}
           <Pressable
             style={styles.rest}
-            onPress={() => inputs.current.get(shown[shown.length - 1].id)?.focus()}
+            onPress={() => (selected ? setSelected(null) : inputs.current.get(shown[shown.length - 1].id)?.focus())}
           />
         </ScrollView>
       </KeyboardAvoidingView>
+      {selected && (
+        <View style={[styles.toolbar, { backgroundColor: colors.bg, borderTopColor: colors.line }]}>
+          <Pressable onPress={() => moveSelection(-1)} disabled={none} hitSlop={10} accessibilityLabel="Sposta su">
+            <Text style={[styles.tool, { color: none ? colors.dim : colors.accent }]}>↑</Text>
+          </Pressable>
+          <Pressable onPress={() => moveSelection(1)} disabled={none} hitSlop={10} accessibilityLabel="Sposta giù">
+            <Text style={[styles.tool, { color: none ? colors.dim : colors.accent }]}>↓</Text>
+          </Pressable>
+          <Pressable onPress={deleteSelection} disabled={none} hitSlop={10}>
+            <Text style={[styles.toolText, { color: none ? colors.dim : '#FF3B30' }]}>Elimina</Text>
+          </Pressable>
+          <Pressable onPress={() => setSelected(null)} hitSlop={10}>
+            <Text style={[styles.toolText, styles.toolDone, { color: colors.accent }]}>Fine</Text>
+          </Pressable>
+        </View>
+      )}
       <ReminderMenu
         config={reminder}
         onChange={(c) => {
@@ -346,4 +495,17 @@ const styles = StyleSheet.create({
   screen: { flex: 1 },
   page: { flexGrow: 1, paddingHorizontal: 20, paddingTop: 8 },
   rest: { flexGrow: 1, minHeight: 200 },
+  pageSelecting: { paddingBottom: 70 },
+  toolbar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 28,
+    paddingTop: 12,
+    paddingBottom: 6,
+    borderTopWidth: StyleSheet.hairlineWidth,
+  },
+  tool: { fontSize: 24 },
+  toolText: { fontSize: 17 },
+  toolDone: { fontWeight: '600' },
 });

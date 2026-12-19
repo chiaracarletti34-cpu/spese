@@ -113,6 +113,13 @@ export function insertLine(month: string, pos: number, text: string, written: st
   return { id, month, pos, text, written, seriesId: null };
 }
 
+/** Nuovo ordine delle righe di una pagina (dopo uno spostamento). */
+export function setOrder(month: string, ids: number[]) {
+  db.withTransactionSync(() => {
+    ids.forEach((id, pos) => db.runSync('UPDATE lines SET pos = ? WHERE id = ? AND month = ?', pos, id, month));
+  });
+}
+
 export function updateLineText(id: number, text: string, written: string) {
   db.runSync('UPDATE lines SET text = ?, written = ? WHERE id = ?', text, written, id);
 }
