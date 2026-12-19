@@ -13,6 +13,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import MonthHeader from '../components/MonthHeader';
 import LineRow from '../components/LineRow';
 import Totals from '../components/Totals';
+import DetailSheet from '../components/DetailSheet';
 import {
   deleteLine, ensureSeries, getLines, insertLine, monthKey, syncSeries, updateLineText, updateSeriesCopyText, type Line,
 } from '../db';
@@ -21,6 +22,9 @@ import { parseLine, type MonthRef } from '../lib/parser';
 import { isPlanned, todayIso } from '../lib/status';
 import { monthTotals } from '../lib/totals';
 import { formatShortDate } from '../lib/format';
+import { monthBreakdown, type Which } from '../lib/breakdown';
+
+const DETAIL_TITLE: Record<Which, string> = { spent: 'Speso', toPay: 'Da pagare', total: 'Totale' };
 
 /** "2026-12-19" → data locale a mezzogiorno (niente problemi di fuso). */
 const fromIso = (s: string) => {
@@ -48,11 +52,13 @@ type TextInputRef = ComponentRef<typeof TextInput>;
 export default function MonthScreen() {
   const dark = useColorScheme() === 'dark';
   const colors = dark
-    ? { bg: '#000000', text: '#FFFFFF', dim: '#8E8E93', line: '#38383A' }
-    : { bg: '#FFFFFF', text: '#000000', dim: '#8E8E93', line: '#C6C6C8' };
+    ? { bg: '#000000', text: '#FFFFFF', dim: '#8E8E93', line: '#38383A', accent: '#0A84FF' }
+    : { bg: '#FFFFFF', text: '#000000', dim: '#8E8E93', line: '#C6C6C8', accent: '#007AFF' };
 
   const [month, setMonth] = useState<MonthRef>(() => monthOf(new Date()));
   const [now, setNow] = useState(() => new Date());
+  // Numero toccato in alto: apre il foglio col dettaglio.
+  const [detail, setDetail] = useState<Which | null>(null);
   const key = monthKey(month);
   const [lines, setLines] = useState<Shown[]>(() => loadPage(key));
   const [loadedKey, setLoadedKey] = useState(key);
@@ -143,6 +149,8 @@ export default function MonthScreen() {
   const colorOf = (l: Line) =>
     isPlanned(parseLine(l.text, fromIso(l.written), month), now) ? colors.dim : colors.text;
 
+  const totals = monthTotals(lines, month, now);
+
   return (
     <SafeAreaView style={[styles.screen, { backgroundColor: colors.bg }]}>
       <KeyboardAvoidingView style={styles.screen} behavior="padding">
@@ -154,7 +162,13 @@ export default function MonthScreen() {
             onPrev={() => setMonth((v) => addMonths(v, -1))}
             onNext={() => setMonth((v) => addMonths(v, 1))}
           />
-          <Totals totals={monthTotals(lines, month, now)} color={colors.text} dim={colors.dim} line={colors.line} />
+          <Totals
+            totals={totals}
+            color={colors.text}
+            dim={colors.dim}
+            line={colors.line}
+            onPress={setDetail}
+          />
           {shown.map((l, i) => (
             <LineRow
               key={l.k ?? l.id}
@@ -187,6 +201,13 @@ export default function MonthScreen() {
           />
         </ScrollView>
       </KeyboardAvoidingView>
+      <DetailSheet
+        title={detail && DETAIL_TITLE[detail]}
+        total={detail ? totals[detail] : 0}
+        groups={detail ? monthBreakdown(lines, month, now, detail) : []}
+        onClose={() => setDetail(null)}
+        colors={colors}
+      />
     </SafeAreaView>
   );
 }

@@ -1,30 +1,33 @@
 // I tre numeri in alto: Speso, Da pagare, Totale.
-import { StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { formatEuro } from '../lib/format';
 import type { MonthTotals } from '../lib/totals';
+import type { Which } from '../lib/breakdown';
 
 interface Props {
   totals: MonthTotals;
   color: string;
   dim: string;
   line: string;
+  /** Tocco su un numero: apre il dettaglio. */
+  onPress: (which: Which) => void;
 }
 
-export default function Totals({ totals, color, dim, line }: Props) {
+export default function Totals({ totals, color, dim, line, onPress }: Props) {
   const cols = [
-    { label: 'Speso', value: totals.spent, color },
-    { label: 'Da pagare', value: totals.toPay, color: dim },
-    { label: 'Totale', value: totals.total, color },
+    { which: 'spent' as const, label: 'Speso', value: totals.spent, color },
+    { which: 'toPay' as const, label: 'Da pagare', value: totals.toPay, color: dim },
+    { which: 'total' as const, label: 'Totale', value: totals.total, color },
   ];
   return (
     <View style={[styles.row, { borderBottomColor: line }]}>
       {cols.map((c) => (
-        <View key={c.label} style={styles.col}>
+        <Pressable key={c.label} style={styles.col} onPress={() => onPress(c.which)} accessibilityRole="button">
           <Text style={[styles.label, { color: dim }]}>{c.label}</Text>
           <Text style={[styles.value, { color: c.color }]} numberOfLines={1} adjustsFontSizeToFit>
             {formatEuro(c.value)}
           </Text>
-        </View>
+        </Pressable>
       ))}
     </View>
   );
