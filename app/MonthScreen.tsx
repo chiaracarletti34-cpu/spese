@@ -12,10 +12,12 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import MonthHeader from '../components/MonthHeader';
 import LineRow from '../components/LineRow';
+import Totals from '../components/Totals';
 import { deleteLine, getLines, insertLine, monthKey, updateLineText, type Line } from '../db';
 import { addMonths, monthOf } from '../lib/months';
 import { parseLine, type MonthRef } from '../lib/parser';
 import { isPlanned, todayIso } from '../lib/status';
+import { monthTotals } from '../lib/totals';
 
 /** "2026-12-19" → data locale a mezzogiorno (niente problemi di fuso). */
 const fromIso = (s: string) => {
@@ -33,8 +35,8 @@ type TextInputRef = ComponentRef<typeof TextInput>;
 export default function MonthScreen() {
   const dark = useColorScheme() === 'dark';
   const colors = dark
-    ? { bg: '#000000', text: '#FFFFFF', dim: '#8E8E93' }
-    : { bg: '#FFFFFF', text: '#000000', dim: '#8E8E93' };
+    ? { bg: '#000000', text: '#FFFFFF', dim: '#8E8E93', line: '#38383A' }
+    : { bg: '#FFFFFF', text: '#000000', dim: '#8E8E93', line: '#C6C6C8' };
 
   const [month, setMonth] = useState<MonthRef>(() => monthOf(new Date()));
   const [now, setNow] = useState(() => new Date());
@@ -117,6 +119,7 @@ export default function MonthScreen() {
             onPrev={() => setMonth((v) => addMonths(v, -1))}
             onNext={() => setMonth((v) => addMonths(v, 1))}
           />
+          <Totals totals={monthTotals(lines, month, now)} color={colors.text} dim={colors.dim} line={colors.line} />
           {shown.map((l, i) => (
             <LineRow
               key={l.k ?? l.id}
