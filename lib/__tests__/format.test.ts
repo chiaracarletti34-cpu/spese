@@ -1,5 +1,5 @@
 import { describe, test, expect } from '@jest/globals';
-import { formatEuro } from '../format';
+import { formatEuro, formatShortDate } from '../format';
 
 describe('formato euro', () => {
   test.each([
@@ -11,5 +11,9 @@ describe('formato euro', () => {
     [-1200, '-12,00 €'],
   ])('%i → %s', (cents, out) => {
     expect(formatEuro(cents)).toBe(out);
+  });
+
+  test('data breve', () => {
+    expect(formatShortDate('2027-01-05')).toBe('05/01');
   });
 });

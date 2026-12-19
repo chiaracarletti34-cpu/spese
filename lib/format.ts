@@ -9,3 +9,6 @@ export function formatEuro(cents: number): string {
   const dec = String(abs % 100).padStart(2, '0');
   return `${sign}${euros},${dec} €`;
 }
+
+/** "2026-12-05" → "05/12" */
+export const formatShortDate = (iso: string) => `${iso.slice(8, 10)}/${iso.slice(5, 7)}`;

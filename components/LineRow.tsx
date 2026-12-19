@@ -16,9 +16,11 @@ interface Props {
   /** Spesa fissa: ↻ a destra. */
   fixed: boolean;
   dim: string;
+  /** Data breve ("05/12") a destra; null = niente (note senza importo). */
+  date: string | null;
 }
 
-export default function LineRow({ ref, text, color, onChangeText, onSubmit, onBackspaceEmpty, onEndEdit, fixed, dim }: Props) {
+export default function LineRow({ ref, text, color, onChangeText, onSubmit, onBackspaceEmpty, onEndEdit, fixed, dim, date }: Props) {
   return (
     <View style={styles.row}>
       <TextInput
@@ -35,6 +37,7 @@ export default function LineRow({ ref, text, color, onChangeText, onSubmit, onBa
         autoCorrect={false}
         returnKeyType="default"
       />
+      {date && <Text style={[styles.date, { color: dim }]}>{date}</Text>}
       {fixed && <Text style={[styles.repeat, { color: dim }]}>↻</Text>}
     </View>
   );
@@ -44,4 +47,5 @@ const styles = StyleSheet.create({
   row: { flexDirection: 'row', alignItems: 'center' },
   input: { flex: 1, fontSize: 17, lineHeight: 22, paddingVertical: 6 },
   repeat: { fontSize: 17, paddingLeft: 8 },
+  date: { fontSize: 13, paddingLeft: 8, fontVariant: ['tabular-nums'] },
 });

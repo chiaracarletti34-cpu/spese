@@ -20,6 +20,7 @@ import { addMonths, monthOf } from '../lib/months';
 import { parseLine, type MonthRef } from '../lib/parser';
 import { isPlanned, todayIso } from '../lib/status';
 import { monthTotals } from '../lib/totals';
+import { formatShortDate } from '../lib/format';
 
 /** "2026-12-19" → data locale a mezzogiorno (niente problemi di fuso). */
 const fromIso = (s: string) => {
@@ -133,6 +134,12 @@ export default function MonthScreen() {
     setLines(loadPage(key));
   };
 
+  /** Data della riga ("05/12"), solo se ha un importo. */
+  const dateOf = (l: Line) => {
+    const p = parseLine(l.text, fromIso(l.written), month);
+    return p.amountCents === null ? null : formatShortDate(p.date);
+  };
+
   const colorOf = (l: Line) =>
     isPlanned(parseLine(l.text, fromIso(l.written), month), now) ? colors.dim : colors.text;
 
@@ -170,6 +177,7 @@ export default function MonthScreen() {
               onEndEdit={() => endEdit(l)}
               fixed={l.seriesId !== null}
               dim={colors.dim}
+              date={dateOf(l)}
             />
           ))}
           {/* Tocco sotto l'ultima riga: si scrive lì, come in Note. */}
