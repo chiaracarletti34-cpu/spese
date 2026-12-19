@@ -1,0 +1,156 @@
+// Elenco delle voci dietro un totale ("Speso", "Entrate", "Previste"), per questo mese e il precedente.
+import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import type { Line } from '../db';
+import { formatEuro, formatLineAmount, formatShortDate, monthName } from '../lib/format';
+import type { MonthRef } from '../lib/parser';
+import type { Theme } from '../lib/theme';
+
+export type DetailKind = 'spent' | 'income' | 'planned' | 'fixed' | 'due';
+
+const TITLES: Record<DetailKind, string> = { spent: 'Speso', income: 'Entrate', planned: 'Previste', fixed: 'Fisse', due: 'Da pagare' };
+
+/** Le stesse regole dei totali in alto. */
+export function matchesDetail(l: Line, kind: DetailKind): boolean {
+  if (l.amountCents === null) return false;
+  const fixed = l.recurringId !== null && l.kind === 'expense';
+  if (kind === 'fixed') return fixed;
+  if (kind === 'spent') return l.kind === 'expense' && l.status === 'done' && !fixed; // le fisse hanno il loro totale
+  if (kind === 'income') return l.kind === 'income'; // ricevute e in arrivo
+  if (kind === 'due') return l.kind === 'expense' && l.status === 'planned'; // previste + fisse non ancora pagate
+  return (l.kind === 'expense' || l.kind === 'income') && l.status === 'planned' && !fixed;
+}
+
+/** Somma "come la vede l'utente": spese positive, entrate positive. */
+const value = (l: Line) => (l.kind === 'income' ? -l.amountCents! : l.amountCents!);
+/** Previste: il totale conta solo le spese, come in alto. Le entrate in arrivo restano in elenco, in verde. */
+const plannedValue = (l: Line) => (l.kind === 'income' ? 0 : l.amountCents!);
+
+interface Props {
+  kind: DetailKind | null;
+  month: MonthRef;
+  prevMonth: MonthRef;
+  lines: Line[];
+  prevLines: Line[];
+  theme: Theme;
+  onClose: () => void;
+  onPick: (line: Line) => void;
+  /** Solo per le previste: includo o tolgo la voce dai totali e dalla previsione del conto. */
+  onToggleForecast: (line: Line) => void;
+  /** Solo per le fisse: apre l'elenco delle spese fisse (data, frequenza, ferma). */
+  onManageFixed?: () => void;
+}
+
+export function DetailSheet({ kind, month, prevMonth, lines, prevLines, theme, onClose, onPick, onToggleForecast, onManageFixed }: Props) {
+  if (!kind) return null;
+
+  const pick = (ls: Line[]) =>
+    ls.filter((l) => matchesDetail(l, kind)).sort((a, b) => (a.date === b.date ? a.id - b.id : a.date < b.date ? -1 : 1));
+  const total = (ls: Line[]) =>
+    ls.filter((l) => l.inForecast).reduce((s, l) => s + (kind === 'planned' ? plannedValue(l) : value(l)), 0);
+
+  const cur = pick(lines);
+  const prev = pick(prevLines);
+  const curTotal = total(cur);
+  const prevTotal = total(prev);
+  const diff = curTotal - prevTotal;
+
+  const section = (m: MonthRef, items: Line[], tot: number) => (
+    <View style={styles.section}>
+      <View style={styles.sectionHead}>
+        <Text style={[styles.sectionTitle, { color: theme.text }]}>
+          {monthName(m.m)[0].toUpperCase() + monthName(m.m).slice(1)} {m.y}
+        </Text>
+        <Text style={[styles.sectionTotal, { color: theme.text }]}>{formatEuro(tot)}</Text>
+      </View>
+      {items.length === 0 && <Text style={[styles.empty, { color: theme.faint }]}>Nessuna voce</Text>}
+      {items.map((l) => {
+        const selectable = true; // ogni voce si può togliere dai conti con la casella
+        const out = selectable && !l.inForecast;
+        return (
+          <Pressable key={l.id} onPress={() => onPick(l)} style={[styles.row, out && styles.dim]}>
+            {selectable && (
+              // Casella quadrata (diversa dal pallino "fatta"): spuntata = conta nei totali e nel conto.
+              <Pressable
+                onPress={() => onToggleForecast(l)}
+                hitSlop={12}
+                style={[styles.check, { borderColor: theme.orange }, l.inForecast && { backgroundColor: theme.orange }]}
+              >
+                {l.inForecast && <Text style={styles.checkMark}>✓</Text>}
+              </Pressable>
+            )}
+            <Text style={[styles.date, { color: theme.secondary }]}>{formatShortDate(l.date)}</Text>
+            <Text style={[styles.desc, { color: l.status === 'planned' ? theme.orange : theme.text }]} numberOfLines={1}>
+              {l.description || l.raw}
+            </Text>
+            <Text
+              style={[
+                styles.amount,
+                { color: l.kind === 'income' ? theme.green : l.isEstimate ? theme.faint : theme.secondary },
+                out && styles.strike,
+              ]}
+            >
+              {formatLineAmount(l.kind, l.amountCents!, l.isEstimate, l.rangeCents)}
+            </Text>
+          </Pressable>
+        );
+      })}
+    </View>
+  );
+
+  const prevName = monthName(prevMonth.m);
+  const label = kind === 'planned' ? 'Spese previste' : kind === 'fixed' ? 'Spese fisse' : kind === 'due' ? 'Da pagare' : TITLES[kind];
+
+  return (
+    <Modal visible animationType="slide" presentationStyle="pageSheet" onRequestClose={onClose}>
+      <SafeAreaView style={[styles.screen, { backgroundColor: theme.bg }]} edges={['bottom']}>
+        <View style={styles.bar}>
+          <Text style={[styles.title, { color: theme.text }]}>{TITLES[kind]}</Text>
+          <Pressable onPress={onClose} hitSlop={12}>
+            <Text style={[styles.close, { color: theme.orange }]}>Fine</Text>
+          </Pressable>
+        </View>
+        <Text style={[styles.compare, { color: theme.secondary }]}>
+          {label}: {diff === 0 ? `uguale a ${prevName}` : `${diff > 0 ? '+' : '−'}${formatEuro(Math.abs(diff))} rispetto a ${prevName}`}
+        </Text>
+        {(kind === 'fixed' || (kind === 'due' && cur.some((l) => l.recurringId !== null))) && onManageFixed && (
+          <Pressable onPress={onManageFixed} hitSlop={8} style={styles.manage}>
+            <Text style={[styles.manageText, { color: theme.orange }]}>Spese fisse: cambia data o frequenza, ferma ›</Text>
+          </Pressable>
+        )}
+        <Text style={[styles.hint, { color: theme.faint }]}>
+          Togli la spunta a una voce per non contarla: resta nella nota, ma esce dai totali e dal saldo.
+        </Text>
+        <ScrollView contentContainerStyle={styles.content}>
+          {section(month, cur, curTotal)}
+          {section(prevMonth, prev, prevTotal)}
+        </ScrollView>
+      </SafeAreaView>
+    </Modal>
+  );
+}
+
+const styles = StyleSheet.create({
+  screen: { flex: 1 },
+  bar: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: 20, paddingTop: 18 },
+  title: { fontSize: 28, fontWeight: '700' },
+  close: { fontSize: 17, fontWeight: '600' },
+  compare: { fontSize: 14, paddingHorizontal: 20, marginTop: 4, marginBottom: 8, fontVariant: ['tabular-nums'] },
+  content: { paddingBottom: 40 },
+  section: { marginTop: 18 },
+  sectionHead: { flexDirection: 'row', justifyContent: 'space-between', paddingHorizontal: 20, marginBottom: 6 },
+  sectionTitle: { fontSize: 20, fontWeight: '600' },
+  sectionTotal: { fontSize: 20, fontWeight: '600', fontVariant: ['tabular-nums'] },
+  empty: { fontSize: 15, paddingHorizontal: 20, paddingVertical: 8 },
+  row: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 20, paddingVertical: 10, minHeight: 44, gap: 12 },
+  date: { fontSize: 14, width: 44, fontVariant: ['tabular-nums'] },
+  desc: { flex: 1, fontSize: 17 },
+  amount: { fontSize: 17, fontVariant: ['tabular-nums'] },
+  dim: { opacity: 0.45 },
+  check: { width: 22, height: 22, borderRadius: 6, borderWidth: 1.5, alignItems: 'center', justifyContent: 'center' },
+  checkMark: { color: '#fff', fontSize: 14, fontWeight: '800', lineHeight: 16 },
+  hint: { fontSize: 13, paddingHorizontal: 20, marginTop: 2 },
+  manage: { paddingHorizontal: 20, paddingTop: 10 },
+  manageText: { fontSize: 15, fontWeight: '600' },
+  strike: { textDecorationLine: 'line-through' },
+});
