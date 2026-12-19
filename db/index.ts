@@ -75,6 +75,15 @@ export function initDb() {
   }
 }
 
+/** Valore salvato (impostazioni semplici); null = mai salvato. */
+export function getMeta(key: string): string | null {
+  return db.getFirstSync<{ value: string }>('SELECT value FROM meta WHERE key = ?', key)?.value ?? null;
+}
+
+export function setMeta(key: string, value: string) {
+  db.runSync('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)', key, value);
+}
+
 /** Saldo sul conto scritto dall'utente, in centesimi; null = mai scritto. */
 export function getBalance(): number | null {
   const r = db.getFirstSync<{ value: string }>("SELECT value FROM meta WHERE key = 'balance'");

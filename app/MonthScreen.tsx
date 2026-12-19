@@ -17,6 +17,9 @@ import LineRow from '../components/LineRow';
 import Totals from '../components/Totals';
 import DetailSheet from '../components/DetailSheet';
 import RepeatMenu, { type RepeatPick } from '../components/RepeatMenu';
+import ReminderMenu from '../components/ReminderMenu';
+import { getReminderConfig, rescheduleAll, setReminderConfig } from '../lib/notifications';
+import type { ReminderConfig } from '../lib/reminders';
 import {
   deleteLine, ensureSeries, getBalance, getLines, getSeriesInfo, setBalance, setSeriesRule, stopSeries, insertLine, monthKey, syncSeries, updateLineText, updateSeriesCopyText, type Line, type SeriesInfo,
 } from '../db';
@@ -66,6 +69,8 @@ export default function MonthScreen() {
   const [detail, setDetail] = useState<Which | null>(null);
   // Spesa fissa di cui è aperto il menu del ↻.
   const [repeatFor, setRepeatFor] = useState<(SeriesInfo & { seriesId: number }) | null>(null);
+  // Menu della campanella aperto (con l'impostazione attuale).
+  const [reminder, setReminder] = useState<ReminderConfig | null>(null);
   const [balance, setBalanceState] = useState<number | null>(() => getBalance());
   const key = monthKey(month);
   const [lines, setLines] = useState<Shown[]>(() => loadPage(key));
@@ -85,8 +90,12 @@ export default function MonthScreen() {
   // Tornando nell'app (magari il giorno dopo) le previste scadute diventano pagate.
   useEffect(() => {
     const sub = AppState.addEventListener('change', (s) => {
-      if (s === 'active') setNow(new Date());
+      if (s === 'active') {
+        setNow(new Date());
+        rescheduleAll();
+      }
     });
+    rescheduleAll();
     return () => sub.remove();
   }, []);
 
@@ -136,6 +145,7 @@ export default function MonthScreen() {
     const prev = lines[index - 1];
     setLines(getLines(key));
     setFocusId(prev.id);
+    rescheduleAll();
   };
 
   /** Finito di scrivere una riga: se dice "ogni mese"… diventa fissa (o smette di esserlo). */
@@ -146,6 +156,7 @@ export default function MonthScreen() {
     const p = parseLine(cur.text, fromIso(cur.written), month);
     syncSeries(cur, { recurring: p.recurring, every: p.every, unit: p.unit ?? 'month', date: p.date }, todayIso(new Date()));
     setLines(loadPage(key));
+    rescheduleAll();
   };
 
   /** Data della riga ("05/12"), solo se ha un importo. */
@@ -188,6 +199,7 @@ export default function MonthScreen() {
     if (p.kind === 'rule') setSeriesRule(seriesId, p.rule.every, p.rule.unit, today);
     else stopSeries(seriesId, today, p.kind === 'stop');
     setLines(loadPage(key));
+    rescheduleAll();
   };
 
   const askCustom = (seriesId: number, every: number) => {
@@ -212,6 +224,7 @@ export default function MonthScreen() {
                 }
                 setSeriesRule(seriesId, rule.every, rule.unit, todayIso(new Date()));
                 setLines(loadPage(key));
+                rescheduleAll();
               },
             },
           ],
@@ -259,6 +272,7 @@ export default function MonthScreen() {
             dim={colors.dim}
             onPrev={() => setMonth((v) => addMonths(v, -1))}
             onNext={() => setMonth((v) => addMonths(v, 1))}
+            onBell={() => setReminder(getReminderConfig())}
           />
           <Totals
             totals={totals}
@@ -300,6 +314,16 @@ export default function MonthScreen() {
           />
         </ScrollView>
       </KeyboardAvoidingView>
+      <ReminderMenu
+        config={reminder}
+        onChange={(c) => {
+          setReminder(c);
+          setReminderConfig(c);
+        }}
+        onClose={() => setReminder(null)}
+        dark={dark}
+        colors={colors}
+      />
       <RepeatMenu
         current={repeatFor}
         onPick={pickRepeat}
