@@ -460,6 +460,9 @@ const PHRASES: Phrase[] = [
 
 const norm = (t: string) => t.toLowerCase().replace(/[.,;:!]+$/, '');
 
+/** Parole che da sole dicono "entrata" ("stipendio 1200"). Il segno e le frasi ("ho pagato…") vincono su di loro. */
+const INCOME_WORDS = new Set(['stipendio', 'rimborso', 'bonus', 'pensione', 'tredicesima']);
+
 // ---------- Spese fisse ----------
 
 // Ogni quanti mesi si ripete: "ogni mese" = 1, "trimestrale" = 3, "ogni anno" = 12…
@@ -654,12 +657,14 @@ export function parseLine(input: string, today: Date = new Date(), view?: MonthR
 
   // "saldo 2.340" = quanto c'è davvero sul conto quel giorno.
   // "+" davanti = entrata (soldi in più), "-" davanti = spesa (soldi in meno);
-  // senza segno decide la frase ("mi devono dare", "ho speso"…); di default è una spesa.
+  // senza segno decide la frase ("mi devono dare", "ho speso"…), poi le parole d'entrata ("stipendio"…);
+  // di default è una spesa.
   const isBalance = norm(tokens[0] ?? '') === 'saldo';
   const kind: LineKind = isBalance ? 'balance'
     : amount.sign === '+' ? 'income'
     : amount.sign === '-' ? 'expense'
-    : phraseHit?.phrase.dir ?? 'expense';
+    : phraseHit?.phrase.dir
+    ?? (tokens.some((tok, i) => !skip.has(i) && INCOME_WORDS.has(norm(tok))) ? 'income' : 'expense');
   // Range "50-60": niente media, conta lo scenario prudente (spesa più alta, entrata più bassa).
   const base = amount.range ? (kind === 'income' ? amount.range[0] : amount.range[1]) : amount.cents;
   const signed = isBalance ? (amount.sign === '-' ? -base : base)
