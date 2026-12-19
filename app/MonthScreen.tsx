@@ -1,6 +1,7 @@
 // La pagina del mese: titolo con ‹ › e sotto una spesa per riga, come una nota.
 import { useCallback, useEffect, useRef, useState, type ComponentRef } from 'react';
 import {
+  Alert,
   AppState,
   KeyboardAvoidingView,
   Pressable,
@@ -15,7 +16,7 @@ import LineRow from '../components/LineRow';
 import Totals from '../components/Totals';
 import DetailSheet from '../components/DetailSheet';
 import {
-  deleteLine, ensureSeries, getLines, insertLine, monthKey, syncSeries, updateLineText, updateSeriesCopyText, type Line,
+  deleteLine, ensureSeries, getBalance, getLines, setBalance, insertLine, monthKey, syncSeries, updateLineText, updateSeriesCopyText, type Line,
 } from '../db';
 import { addMonths, monthOf } from '../lib/months';
 import { parseLine, type MonthRef } from '../lib/parser';
@@ -23,6 +24,7 @@ import { isPlanned, todayIso } from '../lib/status';
 import { monthTotals } from '../lib/totals';
 import { formatShortDate } from '../lib/format';
 import { monthBreakdown, type Which } from '../lib/breakdown';
+import { balanceAtEnd, parseBalance } from '../lib/balance';
 
 const DETAIL_TITLE: Record<Which, string> = { spent: 'Speso', toPay: 'Da pagare', total: 'Totale' };
 
@@ -59,6 +61,7 @@ export default function MonthScreen() {
   const [now, setNow] = useState(() => new Date());
   // Numero toccato in alto: apre il foglio col dettaglio.
   const [detail, setDetail] = useState<Which | null>(null);
+  const [balance, setBalanceState] = useState<number | null>(() => getBalance());
   const key = monthKey(month);
   const [lines, setLines] = useState<Shown[]>(() => loadPage(key));
   const [loadedKey, setLoadedKey] = useState(key);
@@ -151,6 +154,43 @@ export default function MonthScreen() {
 
   const totals = monthTotals(lines, month, now);
 
+  /** Saldo a fine del mese guardato; solo da questo mese in avanti e se il saldo c'è. */
+  const atEnd = () => {
+    const cur = monthOf(now);
+    if (balance === null || key < monthKey(cur)) return null;
+    const pages = [];
+    for (let m = cur; monthKey(m) <= key; m = addMonths(m, 1)) {
+      pages.push({ view: m, lines: monthKey(m) === key ? lines : getLines(monthKey(m)) });
+    }
+    return balanceAtEnd(balance, pages, now);
+  };
+
+  const editBalance = () => {
+    Alert.prompt(
+      'Saldo sul conto',
+      'Quanto hai adesso sul conto?',
+      [
+        { text: 'Annulla', style: 'cancel' },
+        {
+          text: 'Salva',
+          onPress: (v?: string) => {
+            const t = (v ?? '').trim();
+            const cents = t === '' ? null : parseBalance(t);
+            if (t !== '' && cents === null) {
+              Alert.alert('Importo non valido', 'Scrivi per esempio 1.200,50');
+              return;
+            }
+            setBalance(cents);
+            setBalanceState(cents);
+          },
+        },
+      ],
+      'plain-text',
+      balance === null ? '' : (balance / 100).toFixed(2).replace('.', ','),
+      'numbers-and-punctuation',
+    );
+  };
+
   return (
     <SafeAreaView style={[styles.screen, { backgroundColor: colors.bg }]}>
       <KeyboardAvoidingView style={styles.screen} behavior="padding">
@@ -206,6 +246,7 @@ export default function MonthScreen() {
         total={detail ? totals[detail] : 0}
         groups={detail ? monthBreakdown(lines, month, now, detail) : []}
         onClose={() => setDetail(null)}
+        balance={detail === 'total' ? { value: balance, atEnd: atEnd(), onEdit: editBalance } : undefined}
         colors={colors}
       />
     </SafeAreaView>

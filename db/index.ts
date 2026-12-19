@@ -60,6 +60,24 @@ export function initDb() {
       PRAGMA user_version = 2;
     `);
   }
+  if (v < 3) {
+    db.execSync(`
+      CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+      PRAGMA user_version = 3;
+    `);
+  }
+}
+
+/** Saldo sul conto scritto dall'utente, in centesimi; null = mai scritto. */
+export function getBalance(): number | null {
+  const r = db.getFirstSync<{ value: string }>("SELECT value FROM meta WHERE key = 'balance'");
+  return r ? Number(r.value) : null;
+}
+
+/** Salva il saldo (null = cancella). */
+export function setBalance(cents: number | null) {
+  if (cents === null) db.runSync("DELETE FROM meta WHERE key = 'balance'");
+  else db.runSync("INSERT OR REPLACE INTO meta (key, value) VALUES ('balance', ?)", String(cents));
 }
 
 export const monthKey = (v: MonthRef) => `${v.y}-${String(v.m).padStart(2, '0')}`;
