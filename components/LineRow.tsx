@@ -1,6 +1,6 @@
-// Una riga della pagina: testo libero, in grigio se la spesa è prevista.
+// Una riga della pagina: testo libero, in grigio se la spesa è prevista, ↻ se è fissa.
 import type { ComponentRef, Ref } from 'react';
-import { StyleSheet, TextInput } from 'react-native';
+import { StyleSheet, Text, TextInput, View } from 'react-native';
 
 interface Props {
   ref?: Ref<ComponentRef<typeof TextInput>>;
@@ -11,26 +11,37 @@ interface Props {
   onSubmit: () => void;
   /** Cancella su una riga vuota: la riga sparisce e si torna a quella sopra. */
   onBackspaceEmpty: () => void;
+  /** Finito di scrivere (tocco altrove, Invio, cambio riga). */
+  onEndEdit: () => void;
+  /** Spesa fissa: ↻ a destra. */
+  fixed: boolean;
+  dim: string;
 }
 
-export default function LineRow({ ref, text, color, onChangeText, onSubmit, onBackspaceEmpty }: Props) {
+export default function LineRow({ ref, text, color, onChangeText, onSubmit, onBackspaceEmpty, onEndEdit, fixed, dim }: Props) {
   return (
-    <TextInput
-      ref={ref}
-      value={text}
-      onChangeText={onChangeText}
-      onSubmitEditing={onSubmit}
-      submitBehavior="submit"
-      onKeyPress={(e) => {
-        if (e.nativeEvent.key === 'Backspace' && text === '') onBackspaceEmpty();
-      }}
-      style={[styles.input, { color }]}
-      autoCorrect={false}
-      returnKeyType="default"
-    />
+    <View style={styles.row}>
+      <TextInput
+        ref={ref}
+        value={text}
+        onChangeText={onChangeText}
+        onSubmitEditing={onSubmit}
+        onEndEditing={onEndEdit}
+        submitBehavior="submit"
+        onKeyPress={(e) => {
+          if (e.nativeEvent.key === 'Backspace' && text === '') onBackspaceEmpty();
+        }}
+        style={[styles.input, { color }]}
+        autoCorrect={false}
+        returnKeyType="default"
+      />
+      {fixed && <Text style={[styles.repeat, { color: dim }]}>↻</Text>}
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  input: { fontSize: 17, lineHeight: 22, paddingVertical: 6 },
+  row: { flexDirection: 'row', alignItems: 'center' },
+  input: { flex: 1, fontSize: 17, lineHeight: 22, paddingVertical: 6 },
+  repeat: { fontSize: 17, paddingLeft: 8 },
 });

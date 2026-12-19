@@ -13,7 +13,9 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import MonthHeader from '../components/MonthHeader';
 import LineRow from '../components/LineRow';
 import Totals from '../components/Totals';
-import { deleteLine, getLines, insertLine, monthKey, updateLineText, type Line } from '../db';
+import {
+  deleteLine, ensureSeries, getLines, insertLine, monthKey, syncSeries, updateLineText, updateSeriesCopyText, type Line,
+} from '../db';
 import { addMonths, monthOf } from '../lib/months';
 import { parseLine, type MonthRef } from '../lib/parser';
 import { isPlanned, todayIso } from '../lib/status';
@@ -24,6 +26,16 @@ const fromIso = (s: string) => {
   const [y, m, d] = s.split('-').map(Number);
   return new Date(y, m - 1, d, 12);
 };
+
+/**
+ * Righe della pagina, con le ripetizioni delle spese fisse già messe.
+ * Le ripetizioni si preparano almeno fino al mese prossimo (servono anche per le notifiche).
+ */
+function loadPage(key: string): Line[] {
+  const next = monthKey(addMonths(monthOf(new Date()), 1));
+  ensureSeries(key > next ? key : next);
+  return getLines(key);
+}
 
 /** Riga mostrata quando la pagina è vuota: si salva appena si scrive qualcosa. */
 const DRAFT_ID = 0;
@@ -41,12 +53,12 @@ export default function MonthScreen() {
   const [month, setMonth] = useState<MonthRef>(() => monthOf(new Date()));
   const [now, setNow] = useState(() => new Date());
   const key = monthKey(month);
-  const [lines, setLines] = useState<Shown[]>(() => getLines(key));
+  const [lines, setLines] = useState<Shown[]>(() => loadPage(key));
   const [loadedKey, setLoadedKey] = useState(key);
   if (loadedKey !== key) {
     // Cambio mese: carico le righe della nuova pagina.
     setLoadedKey(key);
-    setLines(getLines(key));
+    setLines(loadPage(key));
   }
   const inputs = useRef(new Map<number, TextInputRef>());
   // Riga su cui mettere il cursore appena compare.
@@ -65,7 +77,7 @@ export default function MonthScreen() {
 
   const shown: Shown[] = lines.length
     ? lines
-    : [{ id: DRAFT_ID, month: key, pos: 0, text: '', written: todayIso(now), k: 'draft' }];
+    : [{ id: DRAFT_ID, month: key, pos: 0, text: '', written: todayIso(now), seriesId: null, k: 'draft' }];
 
   const change = useCallback(
     (line: Line, text: string) => {
@@ -74,6 +86,12 @@ export default function MonthScreen() {
         const saved = insertLine(key, 0, text, written);
         // Stessa chiave della bozza: la tastiera non si chiude mentre si scrive.
         setLines([{ ...saved, k: 'draft' }]);
+        return;
+      }
+      if (line.seriesId !== null) {
+        // Spesa fissa: tiene il suo giorno, cambia solo il testo.
+        updateSeriesCopyText(line.id, text);
+        setLines((ls) => ls.map((l) => (l.id === line.id ? { ...l, text } : l)));
         return;
       }
       updateLineText(line.id, text, written);
@@ -99,10 +117,20 @@ export default function MonthScreen() {
 
   const removeEmpty = (index: number) => {
     if (index === 0 || !lines.length) return; // la prima riga resta
-    deleteLine(lines[index].id);
+    deleteLine(lines[index].id, todayIso(new Date()));
     const prev = lines[index - 1];
     setLines(getLines(key));
     setFocusId(prev.id);
+  };
+
+  /** Finito di scrivere una riga: se dice "ogni mese"… diventa fissa (o smette di esserlo). */
+  const endEdit = (l: Line) => {
+    if (l.id === DRAFT_ID) return;
+    const cur = lines.find((x) => x.id === l.id);
+    if (!cur) return;
+    const p = parseLine(cur.text, fromIso(cur.written), month);
+    syncSeries(cur, { recurring: p.recurring, every: p.every, unit: p.unit ?? 'month', date: p.date }, todayIso(new Date()));
+    setLines(loadPage(key));
   };
 
   const colorOf = (l: Line) =>
@@ -139,6 +167,9 @@ export default function MonthScreen() {
               onChangeText={(t) => change(l, t)}
               onSubmit={() => addBelow(i)}
               onBackspaceEmpty={() => removeEmpty(i)}
+              onEndEdit={() => endEdit(l)}
+              fixed={l.seriesId !== null}
+              dim={colors.dim}
             />
           ))}
           {/* Tocco sotto l'ultima riga: si scrive lì, come in Note. */}
