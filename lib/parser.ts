@@ -143,12 +143,11 @@ export const toIso = (v: Ymd) =>
 export interface MonthRef { y: number; m: number }
 
 /**
- * "il 5" senza pagina del mese: questo mese se non è ancora passato, altrimenti il prossimo.
- * Con la pagina del mese (view): sempre il 5 di quel mese. Giorno oltre fine mese → ultimo giorno.
+ * "il 5": questo mese se non è ancora passato, altrimenti il prossimo.
+ * Se sto guardando un altro mese, è il 5 di quel mese. Giorno oltre fine mese → ultimo giorno.
  */
 function dayOfMonth(day: number, today: Ymd, view?: MonthRef): Ymd {
-  // Con la pagina del mese: "il 5" è sempre il 5 di quel mese, anche se è già passato.
-  if (view) {
+  if (view && (view.y !== today.y || view.m !== today.m)) {
     return { y: view.y, m: view.m, d: Math.min(day, daysInMonth(view.y, view.m)) };
   }
   let { y, m } = today;
@@ -460,9 +459,6 @@ const PHRASES: Phrase[] = [
 
 const norm = (t: string) => t.toLowerCase().replace(/[.,;:!]+$/, '');
 
-/** Parole che da sole dicono "entrata" ("stipendio 1200"). Il segno e le frasi ("ho pagato…") vincono su di loro. */
-const INCOME_WORDS = new Set(['stipendio', 'rimborso', 'bonus', 'pensione', 'tredicesima']);
-
 // ---------- Spese fisse ----------
 
 // Ogni quanti mesi si ripete: "ogni mese" = 1, "trimestrale" = 3, "ogni anno" = 12…
@@ -657,14 +653,12 @@ export function parseLine(input: string, today: Date = new Date(), view?: MonthR
 
   // "saldo 2.340" = quanto c'è davvero sul conto quel giorno.
   // "+" davanti = entrata (soldi in più), "-" davanti = spesa (soldi in meno);
-  // senza segno decide la frase ("mi devono dare", "ho speso"…), poi le parole d'entrata ("stipendio"…);
-  // di default è una spesa.
+  // senza segno decide la frase ("mi devono dare", "ho speso"…); di default è una spesa.
   const isBalance = norm(tokens[0] ?? '') === 'saldo';
   const kind: LineKind = isBalance ? 'balance'
     : amount.sign === '+' ? 'income'
     : amount.sign === '-' ? 'expense'
-    : phraseHit?.phrase.dir
-    ?? (tokens.some((tok, i) => !skip.has(i) && INCOME_WORDS.has(norm(tok))) ? 'income' : 'expense');
+    : phraseHit?.phrase.dir ?? 'expense';
   // Range "50-60": niente media, conta lo scenario prudente (spesa più alta, entrata più bassa).
   const base = amount.range ? (kind === 'income' ? amount.range[0] : amount.range[1]) : amount.cents;
   const signed = isBalance ? (amount.sign === '-' ? -base : base)

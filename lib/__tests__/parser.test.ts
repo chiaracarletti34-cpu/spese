@@ -179,10 +179,6 @@ describe('mese visualizzato diverso da oggi', () => {
   test('senza data → giorno 1 del mese visualizzato', () => {
     expect(p('pizza 12', TODAY, MARZO).date).toBe('2027-03-01');
   });
-  test('"il 5" già passato sulla pagina di questo mese → resta in questo mese', () => {
-    expect(p('affitto 400 il 5', TODAY, { y: 2026, m: 12 }).date).toBe('2026-12-05');
-  });
-
   test('"il 5" → il 5 del mese visualizzato', () => {
     expect(p('affitto 500 il 5', TODAY, MARZO).date).toBe('2027-03-05');
   });
@@ -241,8 +237,8 @@ describe('frasi al posto di + e -', () => {
     expect(p('+30 ho speso')).toMatchObject({ kind: 'income', amountCents: -3000 });
   });
 
-  test('senza frase né parole d\'entrata resta una spesa normale', () => {
-    expect(p('colf 500')).toMatchObject({ kind: 'expense', pending: false });
+  test('senza frase resta una spesa normale', () => {
+    expect(p('stipendio colf 500')).toMatchObject({ kind: 'expense', pending: false });
   });
 
   test('frase senza importo → nota', () => expect(p('devo pagare il bollo').kind).toBe('note'));
@@ -422,21 +418,4 @@ describe('frasi di spesa ed entrata in più modi', () => {
 test('parole comuni restano nella descrizione', () => {
   expect(p('uscita con amici 30')).toMatchObject({ kind: 'expense', description: 'uscita con amici' });
   expect(p("biglietto d'entrata 10")).toMatchObject({ kind: 'expense', description: "biglietto d'entrata" });
-});
-
-describe('parole chiave delle entrate', () => {
-  test.each(['stipendio 1200', 'rimborso 30', 'bonus 200', 'pensione 900', 'tredicesima 1100', 'Stipendio Dicembre 1.200 il 27'])(
-    '%s → entrata', (s) => {
-      expect(p(s)).toMatchObject({ kind: 'income', pending: false });
-      expect(p(s).amountCents).toBeLessThan(0);
-    });
-  test('il segno meno vince: -500 stipendio colf → spesa', () => {
-    expect(p('-500 stipendio colf')).toMatchObject({ kind: 'expense', amountCents: 50000 });
-  });
-  test('la frase vince: ho pagato lo stipendio 500 → spesa', () => {
-    expect(p('ho pagato lo stipendio 500').kind).toBe('expense');
-  });
-  test('stipendio ogni mese → entrata fissa', () => {
-    expect(p('stipendio 1200 il 27 ogni mese')).toMatchObject({ kind: 'income', recurring: true, amountCents: -120000 });
-  });
 });

@@ -1,0 +1,232 @@
+// "Saldo conto": tocco sul saldo in alto.
+// Semplice: saldo di oggi (tocco sul numero = lo cambio), le spese/entrate che devono ancora arrivare
+// (tocco = non la conto) e il saldo previsto a fine mese.
+import { useEffect, useState } from 'react';
+import { KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import type { BalanceValue, Movement } from '../lib/balance';
+import { formatEuro, formatNumber } from '../lib/format';
+import { parseCents } from '../lib/parser';
+import type { Theme } from '../lib/theme';
+
+interface Props {
+  visible: boolean;
+  current: number | null;
+  theme: Theme;
+  onSave: (cents: number) => void;
+  onClose: () => void;
+  canRemove: boolean;
+  onRemove: () => void;
+  /** Saldo impostato da cui parte il calcolo e movimenti successivi fino a fine mese. */
+  anchor: Movement | null;
+  items: Movement[];
+  today: string;
+  /** Saldo di oggi (null se il mese guardato non è quello corrente) e a fine mese. */
+  todayValue: BalanceValue | null;
+  endValue: BalanceValue | null;
+  endLabel: string;
+  onToggle: (id: number) => void;
+}
+
+const dm = (iso: string) => `${iso.slice(8, 10)}/${iso.slice(5, 7)}`;
+
+export function AccountSheet(p: Props) {
+  const { visible, current, theme } = p;
+  const [text, setText] = useState('');
+  const [error, setError] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const [inline, setInline] = useState(false);
+
+  useEffect(() => {
+    if (visible) {
+      setText(current === null ? '' : formatNumber(current));
+      setError(false);
+      setEditing(!p.canRemove); // senza saldo si apre direttamente il campo
+      setInline(false);
+    }
+  }, [visible, current, p.canRemove]);
+
+  const save = () => {
+    const clean = text.replace(/[€\s]/g, '');
+    const negative = clean.startsWith('-');
+    const cents = parseCents(negative ? clean.slice(1) : clean);
+    if (cents === null) {
+      setError(true);
+      return;
+    }
+    p.onSave(negative ? -cents : cents);
+  };
+
+  // Solo quello che deve ancora succedere: il resto è già nel saldo di oggi.
+  const coming = p.items.filter((m) => !(m.status === 'done' && m.date <= p.today));
+
+  const shownToday = p.todayValue?.value ?? current ?? p.anchor?.amountCents ?? 0;
+  const view = (
+    <>
+      <Text style={[styles.title, { color: theme.text }]}>Saldo conto</Text>
+
+      <View style={[styles.line, styles.firstLine]}>
+        <Text style={[styles.lineLabel, { color: theme.text }]}>Oggi</Text>
+        {inline ? (
+          <View style={styles.inlineRow}>
+            <TextInput
+              style={[styles.anchorInput, { color: theme.text, borderBottomColor: error ? theme.danger : theme.orange }]}
+              value={text}
+              onChangeText={(v) => {
+                setText(v);
+                setError(false);
+              }}
+              keyboardType={Platform.OS === 'ios' ? 'numbers-and-punctuation' : 'numeric'}
+              returnKeyType="done"
+              autoFocus
+              selectTextOnFocus
+              onSubmitEditing={save}
+              onBlur={() => !error && setInline(false)}
+            />
+            <Text style={[styles.lineValue, { color: theme.secondary }]}> €</Text>
+          </View>
+        ) : (
+          // Tocco sul numero: scrivo il saldo che vedo in banca
+          <Pressable
+            onPress={() => {
+              setText(formatNumber(shownToday));
+              setInline(true);
+            }}
+            hitSlop={10}
+          >
+            <Text style={[styles.lineValue, styles.editable, { color: theme.text, textDecorationColor: theme.faint }]}>
+              {formatEuro(shownToday)}
+            </Text>
+          </Pressable>
+        )}
+      </View>
+
+      <ScrollView style={styles.list}>
+        {coming.map((m) => {
+          const on = m.inForecast !== false;
+          const income = m.amountCents < 0;
+          return (
+            // Tocco su una voce: non la conto (barrata) / la riconto
+            <Pressable key={m.id} onPress={() => p.onToggle(m.id)} style={styles.line}>
+              <Text style={[styles.mDesc, { color: on ? theme.text : theme.faint }, !on && styles.strike]} numberOfLines={1}>
+                {m.description || (income ? 'entrata' : 'spesa')}
+                <Text style={{ color: theme.faint }}>  {dm(m.date)}</Text>
+              </Text>
+              <Text style={[styles.mAmount, { color: !on ? theme.faint : income ? theme.green : theme.text }, !on && styles.strike]}>
+                {income ? '+' : '−'}{formatEuro(Math.abs(m.amountCents))}
+              </Text>
+            </Pressable>
+          );
+        })}
+      </ScrollView>
+
+      {p.endValue && (
+        <View style={[styles.line, styles.endLine, { borderTopColor: theme.separator }]}>
+          <Text style={[styles.lineLabel, styles.bold, { color: theme.text }]}>{p.endLabel}</Text>
+          <Text style={[styles.lineValue, styles.bold, { color: p.endValue.value < 0 ? theme.danger : theme.accent }]}>
+            {formatEuro(p.endValue.value)}
+          </Text>
+        </View>
+      )}
+
+      <View style={styles.buttons}>
+        <Pressable onPress={p.onRemove} hitSlop={10} style={[styles.btn, styles.remove]}>
+          <Text style={[styles.small, { color: theme.danger }]}>Togli saldo</Text>
+        </Pressable>
+        <Pressable onPress={p.onClose} hitSlop={10} style={[styles.btn, { backgroundColor: theme.orange }]}>
+          <Text style={[styles.btnText, styles.primaryText]}>Fine</Text>
+        </Pressable>
+      </View>
+    </>
+  );
+
+  const form = (
+    <>
+      <Text style={[styles.title, { color: theme.text }]}>Saldo conto di oggi</Text>
+      <Text style={[styles.help, { color: theme.secondary }]}>
+        Facoltativo. Scrivi il saldo che vedi nell'app della banca: da qui l'app toglie le spese e aggiunge le entrate
+        che segni. Quando non ti torna, aggiornalo.
+      </Text>
+      <View style={[styles.inputRow, { borderBottomColor: error ? theme.danger : theme.separator }]}>
+        <TextInput
+          style={[styles.input, { color: theme.text }]}
+          value={text}
+          onChangeText={(v) => {
+            setText(v);
+            setError(false);
+          }}
+          placeholder="0,00"
+          placeholderTextColor={theme.faint}
+          keyboardType={Platform.OS === 'ios' ? 'numbers-and-punctuation' : 'numeric'}
+          returnKeyType="done"
+          autoFocus
+          selectTextOnFocus
+          onSubmitEditing={save}
+        />
+        <Text style={[styles.euro, { color: theme.secondary }]}>€</Text>
+      </View>
+      {error && <Text style={[styles.error, { color: theme.danger }]}>Cifra non valida: scrivi ad esempio 2.340,50</Text>}
+      <View style={styles.buttons}>
+        <Pressable onPress={p.canRemove ? () => setEditing(false) : p.onClose} hitSlop={10} style={[styles.btn, styles.remove]}>
+          <Text style={[styles.btnText, { color: theme.secondary }]}>Annulla</Text>
+        </Pressable>
+        <Pressable onPress={save} hitSlop={10} style={[styles.btn, { backgroundColor: theme.orange }]}>
+          <Text style={[styles.btnText, styles.primaryText]}>Salva</Text>
+        </Pressable>
+      </View>
+    </>
+  );
+
+  return (
+    <Modal visible={visible} transparent animationType="fade" onRequestClose={p.onClose}>
+      <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+        <Pressable style={styles.backdrop} onPress={p.onClose} />
+        <View style={[styles.card, { backgroundColor: theme.bg }]}>{editing ? form : view}</View>
+      </KeyboardAvoidingView>
+    </Modal>
+  );
+}
+
+const styles = StyleSheet.create({
+  flex: { flex: 1, justifyContent: 'flex-end' },
+  backdrop: { ...StyleSheet.absoluteFill, backgroundColor: 'rgba(0,0,0,0.4)' },
+  card: { borderTopLeftRadius: 20, borderTopRightRadius: 20, padding: 22, paddingBottom: 34, maxHeight: '88%' },
+  title: { fontSize: 22, fontWeight: '700' },
+  help: { fontSize: 14, lineHeight: 19, marginTop: 6 },
+  list: { flexGrow: 0, maxHeight: 340 },
+  listContent: { paddingBottom: 6 },
+  anchor: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', borderRadius: 12, paddingHorizontal: 14, paddingVertical: 12 },
+  anchorLabel: { fontSize: 15 },
+  line: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 10, gap: 12 },
+  firstLine: { marginTop: 10 },
+  endLine: { borderTopWidth: StyleSheet.hairlineWidth, marginTop: 4, paddingTop: 14 },
+  lineLabel: { fontSize: 17 },
+  lineValue: { fontSize: 18, fontWeight: '600', fontVariant: ['tabular-nums'] },
+  small: { fontSize: 15, fontWeight: '500' },
+  inlineRow: { flexDirection: 'row', alignItems: 'center' },
+  anchorInput: { fontSize: 17, fontWeight: '700', fontVariant: ['tabular-nums'], minWidth: 90, textAlign: 'right', borderBottomWidth: 1.5, paddingVertical: 2 },
+  editable: { textDecorationLine: 'underline', textDecorationStyle: 'dotted' },
+  inlineHelp: { fontSize: 13, marginTop: 6, marginLeft: 4 },
+  anchorValue: { fontSize: 17, fontWeight: '700', fontVariant: ['tabular-nums'] },
+  section: { fontSize: 12, fontWeight: '700', letterSpacing: 1, marginTop: 16, marginBottom: 4 },
+  mRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 9 },
+  check: { width: 22, height: 22, borderRadius: 11, borderWidth: 1.5, alignItems: 'center', justifyContent: 'center' },
+  checkMark: { color: '#fff', fontSize: 13, fontWeight: '800' },
+  mDesc: { flex: 1, fontSize: 16 },
+  mAmount: { fontSize: 16, fontWeight: '600', fontVariant: ['tabular-nums'] },
+  strike: { textDecorationLine: 'line-through' },
+  empty: { fontSize: 14, marginTop: 14 },
+  totals: { borderTopWidth: StyleSheet.hairlineWidth, marginTop: 8, paddingTop: 8 },
+  totalRow: { flexDirection: 'row', justifyContent: 'space-between', paddingVertical: 5 },
+  totalLabel: { fontSize: 16 },
+  totalValue: { fontSize: 17, fontWeight: '600', fontVariant: ['tabular-nums'] },
+  bold: { fontWeight: '800' },
+  inputRow: { flexDirection: 'row', alignItems: 'center', borderBottomWidth: 1.5, marginTop: 18 },
+  input: { flex: 1, fontSize: 34, fontWeight: '600', paddingVertical: 8, fontVariant: ['tabular-nums'] },
+  euro: { fontSize: 28, marginLeft: 8 },
+  error: { fontSize: 13, marginTop: 6 },
+  buttons: { flexDirection: 'row', justifyContent: 'flex-end', gap: 12, marginTop: 18 },
+  btn: { paddingHorizontal: 18, paddingVertical: 11, borderRadius: 12 },
+  btnText: { fontSize: 17, fontWeight: '600' },
+  remove: { marginRight: 'auto', paddingHorizontal: 0 },
+  primaryText: { color: '#fff' },
+});

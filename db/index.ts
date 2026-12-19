@@ -1,27 +1,53 @@
-// Database locale: le righe di ogni pagina del mese.
-import { openDatabaseSync } from 'expo-sqlite';
+// Schema e query. Tutto locale, nessun server.
+import * as SQLite from 'expo-sqlite';
+import type { ParsedLine } from '../lib/parser';
+import { monthBounds } from '../lib/dates';
+import type { Movement } from '../lib/balance';
+import { instanceDate, instanceRaw, ruleOccurrences, ymOf, type Unit } from '../lib/recurring';
 import type { MonthRef } from '../lib/parser';
-import { occurrences, type SeriesRule, type Unit } from '../lib/series';
 
-// File nuovo: i dati della vecchia versione restano dove sono, non vengono toccati.
-const db = openDatabaseSync('spese-v2.db');
+/** "planned" = spesa prevista non ancora segnata come fatta; "done" = fatta (o nota). */
+export type Status = 'done' | 'planned';
 
 export interface Line {
   id: number;
-  /** Mese della pagina, "YYYY-MM". */
-  month: string;
-  pos: number;
-  text: string;
-  /** Giorno in cui la riga è stata scritta (YYYY-MM-DD): serve per leggere "domani", "sabato"… sempre allo stesso modo. */
-  written: string;
-  /** Spesa fissa a cui appartiene (la prima riga o una sua ripetizione); null = riga normale. */
-  seriesId: number | null;
+  raw: string;
+  kind: ParsedLine['kind'];
+  description: string;
+  amountCents: number | null;
+  isEstimate: boolean;
+  rangeCents: [number, number] | null;
+  date: string;
+  status: Status;
+  notificationId: string | null;
+  createdAt: string; // ISO completo
+  tag: string | null; // categoria, senza "#"
+  inForecast: boolean; // conta nella previsione del conto
+  recurringId: number | null; // generata da una spesa fissa
+  /** Stile del testo: lettere b (grassetto), i (corsivo), s (barrato). */
+  style?: string;
+  /** Promemoria solo per questa riga (JSON di ReminderConfig); null = quelli generali. */
+  reminder?: string | null;
+  /** Pallino come in Note: null = nessuno, 0 = vuoto, 1 = spuntato. */
+  checkbox?: number | null;
 }
 
-interface Row { id: number; month: string; pos: number; text: string; written: string; series_id: number | null }
-const toLine = (r: Row): Line => ({
-  id: r.id, month: r.month, pos: r.pos, text: r.text, written: r.written, seriesId: r.series_id,
-});
+interface Row {
+  id: number; raw: string; kind: string; description: string;
+  amount_cents: number | null; is_estimate: number;
+  range_lo: number | null; range_hi: number | null;
+  date: string; status: string; notification_id: string | null; created_at: string;
+  tag: string | null;
+  in_forecast: number;
+  recurring_id: number | null;
+  style?: string | null;
+  reminder?: string | null;
+  checkbox?: number | null;
+}
+
+const db = SQLite.openDatabaseSync('spese.db');
+
+const SCHEMA_VERSION = 14;
 
 export function initDb() {
   const v = db.getFirstSync<{ user_version: number }>('PRAGMA user_version')?.user_version ?? 0;
@@ -30,242 +56,635 @@ export function initDb() {
       PRAGMA journal_mode = WAL;
       CREATE TABLE IF NOT EXISTS lines (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
-        month TEXT NOT NULL,
-        pos INTEGER NOT NULL,
-        text TEXT NOT NULL DEFAULT '',
-        written TEXT NOT NULL
+        raw TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        description TEXT NOT NULL,
+        amount_cents INTEGER,
+        is_estimate INTEGER NOT NULL DEFAULT 0,
+        range_lo INTEGER,
+        range_hi INTEGER,
+        date TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'done',
+        notification_id TEXT,
+        created_at TEXT NOT NULL
       );
-      CREATE INDEX IF NOT EXISTS lines_month ON lines(month, pos);
+      CREATE INDEX IF NOT EXISTS idx_lines_date ON lines(date);
     `);
   }
   if (v < 2) {
-    // v2: spese fisse. "series" = la regola (testo, ogni quanto, da quando); "series_log" = le volte già messe
-    // nella pagina, così una ripetizione cancellata non ricompare.
-    db.execSync(`
-      ALTER TABLE lines ADD COLUMN series_id INTEGER;
-      CREATE TABLE IF NOT EXISTS series (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        root_id INTEGER NOT NULL,
-        text TEXT NOT NULL,
-        every INTEGER NOT NULL,
-        unit TEXT NOT NULL,
-        start_date TEXT NOT NULL,
-        end_month TEXT
-      );
-      CREATE TABLE IF NOT EXISTS series_log (
-        series_id INTEGER NOT NULL,
-        date TEXT NOT NULL,
-        PRIMARY KEY (series_id, date)
-      );
-      PRAGMA user_version = 2;
-    `);
+    // v2: categoria ("#spesa"). Le righe già salvate restano senza categoria.
+    db.execSync('ALTER TABLE lines ADD COLUMN tag TEXT;');
   }
   if (v < 3) {
-    db.execSync(`
-      CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
-      PRAGMA user_version = 3;
-    `);
+    // v3: colori scelti per le categorie
+    db.execSync('CREATE TABLE IF NOT EXISTS tag_colors (tag TEXT PRIMARY KEY, color TEXT NOT NULL);');
   }
   if (v < 4) {
-    // repeat_manual = la ripetizione l'ha scelta il menu del ↻: le parole "ogni mese"… nel testo non la cambiano più.
+    // v4: posso togliere una prevista dalla previsione del conto (resta in elenco e nei totali)
+    db.execSync('ALTER TABLE lines ADD COLUMN in_forecast INTEGER NOT NULL DEFAULT 1;');
+  }
+  if (v < 5) {
+    // v5: spese fisse. "recurring" = la regola; "recurring_log" = i mesi già generati (così una riga cancellata non ricompare).
     db.execSync(`
-      ALTER TABLE lines ADD COLUMN repeat_manual INTEGER NOT NULL DEFAULT 0;
-      PRAGMA user_version = 4;
+      CREATE TABLE IF NOT EXISTS recurring (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        raw TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        description TEXT NOT NULL,
+        amount_cents INTEGER NOT NULL,
+        is_estimate INTEGER NOT NULL DEFAULT 0,
+        range_lo INTEGER,
+        range_hi INTEGER,
+        tag TEXT,
+        day INTEGER NOT NULL,
+        start_ym TEXT NOT NULL,
+        end_ym TEXT,
+        created_at TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS recurring_log (
+        recurring_id INTEGER NOT NULL,
+        ym TEXT NOT NULL,
+        PRIMARY KEY (recurring_id, ym)
+      );
+      ALTER TABLE lines ADD COLUMN recurring_id INTEGER;
     `);
   }
+  if (v < 6) {
+    // v6: lista "Da comprare", separata dalle spese (niente prezzi, niente totali)
+    db.execSync(`
+      CREATE TABLE IF NOT EXISTS shopping (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        text TEXT NOT NULL,
+        done INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL
+      );
+    `);
+  }
+  if (v < 7) {
+    // v7: impostazioni (per ora solo il grassetto)
+    db.execSync('CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);');
+  }
+  if (v < 8) {
+    // v8: frequenza delle spese fisse (1 = ogni mese, 3 = ogni 3 mesi, 12 = ogni anno)
+    db.execSync('ALTER TABLE recurring ADD COLUMN every INTEGER NOT NULL DEFAULT 1;');
+  }
+  if (v < 9) {
+    // v9: ordine scelto a mano (frecce ↑ ↓); null = ordine per data
+    db.execSync('ALTER TABLE lines ADD COLUMN pos INTEGER;');
+  }
+  if (v < 10) {
+    // v10: stile del testo della riga (grassetto, corsivo, barrato)
+    db.execSync("ALTER TABLE lines ADD COLUMN style TEXT NOT NULL DEFAULT '';");
+  }
+  if (v < 11) {
+    // v11: grassetto & co. ora sono sulle singole parole (segni nel testo). Le righe con lo stile su tutta la riga
+    // diventano segni intorno al testo, così restano come erano e si possono togliere con B / I / U / S.
+    const MARK: Record<string, string> = { b: '**', i: '*', u: '__', s: '~~' };
+    for (const r of db.getAllSync<{ id: number; raw: string; style: string }>("SELECT id, raw, style FROM lines WHERE style <> ''")) {
+      let raw = r.raw;
+      for (const k of ['s', 'u', 'i', 'b']) if (r.style.includes(k)) raw = `${MARK[k]}${raw}${MARK[k]}`;
+      db.runSync("UPDATE lines SET raw = ?, style = '' WHERE id = ?", raw, r.id);
+    }
+  }
+  if (v < 12) {
+    // v12: promemoria personalizzati per singola spesa (e per ogni spesa fissa)
+    db.execSync('ALTER TABLE lines ADD COLUMN reminder TEXT;');
+    db.execSync('ALTER TABLE recurring ADD COLUMN reminder TEXT;');
+  }
+  if (v < 13) {
+    // v13: pallino su qualsiasi riga, come le liste di Note (scorri a destra per metterlo o toglierlo)
+    db.execSync('ALTER TABLE lines ADD COLUMN checkbox INTEGER;');
+  }
+  if (v < 14) {
+    // v14: fisse settimanali (unit = 'week', start_date = primo giorno, poi ogni 7·every giorni)
+    db.execSync("ALTER TABLE recurring ADD COLUMN unit TEXT NOT NULL DEFAULT 'month';");
+    db.execSync('ALTER TABLE recurring ADD COLUMN start_date TEXT;');
+  }
+  if (v < SCHEMA_VERSION) db.execSync(`PRAGMA user_version = ${SCHEMA_VERSION};`);
 }
 
-/** Valore salvato (impostazioni semplici); null = mai salvato. */
-export function getMeta(key: string): string | null {
-  return db.getFirstSync<{ value: string }>('SELECT value FROM meta WHERE key = ?', key)?.value ?? null;
+const toLine = (r: Row): Line => ({
+  id: r.id,
+  raw: r.raw,
+  kind: r.kind as Line['kind'],
+  description: r.description,
+  amountCents: r.amount_cents,
+  isEstimate: r.is_estimate === 1,
+  rangeCents: r.range_lo !== null && r.range_hi !== null ? [r.range_lo, r.range_hi] : null,
+  date: r.date,
+  tag: r.tag,
+  inForecast: r.in_forecast !== 0,
+  recurringId: r.recurring_id,
+  style: r.style ?? '',
+  reminder: r.reminder ?? null,
+  checkbox: r.checkbox ?? null,
+  status: r.status as Status,
+  notificationId: r.notification_id,
+  createdAt: r.created_at,
+});
+
+/** Righe di un mese, nell'ordine in cui sono state scritte (come una nota). */
+export function listMonth(month: MonthRef): Line[] {
+  const [from, to] = monthBounds(month);
+  return db
+    .getAllSync<Row>("SELECT * FROM lines WHERE date BETWEEN ? AND ? AND kind <> 'balance' ORDER BY pos IS NULL, pos, date, id", from, to)
+    .map(toLine);
 }
 
-export function setMeta(key: string, value: string) {
-  db.runSync('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)', key, value);
+export function getLine(id: number): Line | null {
+  const r = db.getFirstSync<Row>('SELECT * FROM lines WHERE id = ?', id);
+  return r ? toLine(r) : null;
 }
 
-/** Saldo sul conto scritto dall'utente, in centesimi; null = mai scritto. */
-export function getBalance(): number | null {
-  const r = db.getFirstSync<{ value: string }>("SELECT value FROM meta WHERE key = 'balance'");
-  return r ? Number(r.value) : null;
+const values = (p: ParsedLine) => [
+  p.raw.trim(), p.kind, p.description, p.amountCents, p.isEstimate ? 1 : 0,
+  p.rangeCents?.[0] ?? null, p.rangeCents?.[1] ?? null, p.date, p.tag,
+];
+
+export function insertLine(p: ParsedLine, status: Status): number {
+  const res = db.runSync(
+    `INSERT INTO lines (raw, kind, description, amount_cents, is_estimate, range_lo, range_hi, date, tag, status, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ...values(p), status, new Date().toISOString(),
+  );
+  return res.lastInsertRowId;
 }
 
-/** Salva il saldo (null = cancella). */
-export function setBalance(cents: number | null) {
-  if (cents === null) db.runSync("DELETE FROM meta WHERE key = 'balance'");
-  else db.runSync("INSERT OR REPLACE INTO meta (key, value) VALUES ('balance', ?)", String(cents));
+export function updateLine(id: number, p: ParsedLine, status: Status) {
+  db.runSync(
+    `UPDATE lines SET raw = ?, kind = ?, description = ?, amount_cents = ?, is_estimate = ?,
+       range_lo = ?, range_hi = ?, date = ?, tag = ?, status = ? WHERE id = ?`,
+    ...values(p), status, id,
+  );
 }
 
-export const monthKey = (v: MonthRef) => `${v.y}-${String(v.m).padStart(2, '0')}`;
-
-export function getLines(month: string): Line[] {
-  return db.getAllSync<Row>('SELECT * FROM lines WHERE month = ? ORDER BY pos, id', month).map(toLine);
-}
-
-/** Nuova riga in posizione `pos`: le righe da lì in poi scendono di uno. */
-export function insertLine(month: string, pos: number, text: string, written: string): Line {
-  let id = 0;
-  db.withTransactionSync(() => {
-    db.runSync('UPDATE lines SET pos = pos + 1 WHERE month = ? AND pos >= ?', month, pos);
-    id = db.runSync('INSERT INTO lines (month, pos, text, written) VALUES (?, ?, ?, ?)', month, pos, text, written)
-      .lastInsertRowId;
-  });
-  return { id, month, pos, text, written, seriesId: null };
-}
-
-/** Nuovo ordine delle righe di una pagina (dopo uno spostamento). */
-export function setOrder(month: string, ids: number[]) {
-  db.withTransactionSync(() => {
-    ids.forEach((id, pos) => db.runSync('UPDATE lines SET pos = ? WHERE id = ? AND month = ?', pos, id, month));
-  });
-}
-
-export function updateLineText(id: number, text: string, written: string) {
-  db.runSync('UPDATE lines SET text = ?, written = ? WHERE id = ?', text, written, id);
-}
-
-/** Le ripetizioni tengono il loro giorno: modificandole non cambia "written". */
-export function updateSeriesCopyText(id: number, text: string) {
-  db.runSync('UPDATE lines SET text = ? WHERE id = ?', text, id);
-}
-
-/** Toglie una riga e chiude il buco nella pagina (da usare dentro una transazione). */
-function removeRow(id: number) {
-  const row = db.getFirstSync<{ month: string; pos: number }>('SELECT month, pos FROM lines WHERE id = ?', id);
+export function deleteLine(id: number) {
   db.runSync('DELETE FROM lines WHERE id = ?', id);
-  if (row) db.runSync('UPDATE lines SET pos = pos - 1 WHERE month = ? AND pos > ?', row.month, row.pos);
 }
 
-/** Elimina una riga. Se è la prima di una spesa fissa, la spesa smette di ripetersi (le volte passate restano). */
-export function deleteLine(id: number, today: string) {
-  db.withTransactionSync(() => {
-    const s = db.getFirstSync<{ id: number }>('SELECT id FROM series WHERE root_id = ? AND end_month IS NULL', id);
-    if (s) stopSeriesRow(s.id, id, today);
-    removeRow(id);
+/** Rimette una riga eliminata con lo stesso id (per "Annulla"). */
+export function restoreLine(l: Line) {
+  db.runSync(
+    `INSERT INTO lines (id, raw, kind, description, amount_cents, is_estimate, range_lo, range_hi, date, tag, status, notification_id, created_at, in_forecast, recurring_id)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    l.id, l.raw, l.kind, l.description, l.amountCents, l.isEstimate ? 1 : 0,
+    l.rangeCents?.[0] ?? null, l.rangeCents?.[1] ?? null, l.date, l.tag, l.status, l.notificationId, l.createdAt, l.inForecast ? 1 : 0, l.recurringId,
+  );
+  if (l.style) setLineStyle(l.id, l.style);
+}
+
+/** Stile del testo di una riga: "b", "i", "s" in qualsiasi combinazione ("" = normale). */
+export function setLineStyle(id: number, style: string) {
+  db.runSync('UPDATE lines SET style = ? WHERE id = ?', style, id);
+}
+
+export function setNotificationId(id: number, notificationId: string | null) {
+  db.runSync('UPDATE lines SET notification_id = ? WHERE id = ?', notificationId, id);
+}
+
+export function setStatus(id: number, status: Status) {
+  db.runSync('UPDATE lines SET status = ? WHERE id = ?', status, id);
+}
+
+/** Cifra vera al posto della stima: l'importo diventa preciso e il testo della riga si aggiorna. */
+export function setExactAmount(id: number, raw: string, cents: number) {
+  db.runSync(
+    'UPDATE lines SET raw = ?, amount_cents = ?, is_estimate = 0, range_lo = NULL, range_hi = NULL WHERE id = ?',
+    raw, cents, id,
+  );
+}
+
+/** Tutti i movimenti con importo (spese, entrate, saldi): servono per calcolare il saldo del conto. */
+export function listMovements(): Movement[] {
+  return db
+    .getAllSync<{
+      id: number; kind: string; amount_cents: number; date: string; status: string; is_estimate: number;
+      range_lo: number | null; range_hi: number | null; in_forecast: number; description: string;
+    }>(
+      `SELECT id, kind, amount_cents, date, status, is_estimate, range_lo, range_hi, in_forecast, description FROM lines
+       WHERE kind IN ('expense', 'income', 'balance') AND amount_cents IS NOT NULL`,
+    )
+    .map((r) => ({
+      id: r.id,
+      kind: r.kind as Movement['kind'],
+      amountCents: r.amount_cents,
+      date: r.date,
+      status: r.status as Status,
+      isEstimate: r.is_estimate === 1,
+      range: r.range_lo !== null && r.range_hi !== null ? [r.range_lo, r.range_hi] as [number, number] : null,
+      inForecast: r.in_forecast !== 0,
+      description: r.description,
+    }));
+}
+
+export interface MonthSummary {
+  ym: string;          // "2026-12"
+  spent: number;       // spese del mese (fatte + previste)
+  income: number;      // entrate del mese (positivo)
+  hasPlanned: boolean;
+}
+
+/** Riepilogo per mese, per il calendario. */
+export function monthSummaries(): MonthSummary[] {
+  return db
+    .getAllSync<{ ym: string; spent: number; income: number; planned: number }>(
+      `SELECT substr(date, 1, 7) AS ym,
+              COALESCE(SUM(CASE WHEN kind = 'expense' THEN amount_cents END), 0) AS spent,
+              COALESCE(-SUM(CASE WHEN kind = 'income' THEN amount_cents END), 0) AS income,
+              MAX(CASE WHEN status = 'planned' THEN 1 ELSE 0 END) AS planned
+       FROM lines WHERE in_forecast <> 0 GROUP BY ym`,
+    )
+    .map((r) => ({ ym: r.ym, spent: r.spent, income: r.income, hasPlanned: r.planned === 1 }));
+}
+
+/** Imposta quanto c'è sul conto oggi: una riga "saldo" che fa da punto di partenza per i calcoli. */
+export function insertBalance(cents: number, date: string, raw: string): number {
+  const res = db.runSync(
+    `INSERT INTO lines (raw, kind, description, amount_cents, is_estimate, date, status, created_at)
+     VALUES (?, 'balance', 'saldo', ?, 0, ?, 'done', ?)`,
+    raw, cents, date, new Date().toISOString(),
+  );
+  return res.lastInsertRowId;
+}
+
+export interface YearMonth { m: number; spent: number; income: number; hasPlanned: boolean }
+
+/** Bilancio di un anno, mese per mese (fatte + previste). */
+export function yearSummary(y: number): YearMonth[] {
+  const rows = db.getAllSync<{ m: string; spent: number; income: number; planned: number }>(
+    `SELECT substr(date, 6, 2) AS m,
+            COALESCE(SUM(CASE WHEN kind = 'expense' THEN amount_cents END), 0) AS spent,
+            COALESCE(-SUM(CASE WHEN kind = 'income' THEN amount_cents END), 0) AS income,
+            MAX(CASE WHEN status = 'planned' AND kind IN ('expense', 'income') THEN 1 ELSE 0 END) AS planned
+     FROM lines WHERE substr(date, 1, 4) = ? AND in_forecast <> 0 GROUP BY m`,
+    String(y),
+  );
+  const byM = new Map(rows.map((r) => [Number(r.m), r]));
+  return Array.from({ length: 12 }, (_, i) => {
+    const r = byM.get(i + 1);
+    return { m: i + 1, spent: r?.spent ?? 0, income: r?.income ?? 0, hasPlanned: r?.planned === 1 };
   });
 }
 
-/** Ferma una spesa fissa: niente più ripetizioni, tolte quelle future non ancora arrivate. */
-function stopSeriesRow(seriesId: number, rootId: number, today: string) {
-  dropFutureCopies(seriesId, rootId, today);
-  db.runSync("UPDATE series SET end_month = ? WHERE id = ?", today.slice(0, 7), seriesId);
+/** Spese dell'anno per categoria ("#spesa"), dalla più alta. Senza categoria = null. */
+export function yearTags(y: number): { tag: string | null; spent: number }[] {
+  return db.getAllSync<{ tag: string | null; spent: number }>(
+    `SELECT tag, SUM(amount_cents) AS spent FROM lines
+     WHERE kind = 'expense' AND substr(date, 1, 4) = ? AND in_forecast <> 0 GROUP BY tag ORDER BY spent DESC`,
+    String(y),
+  );
 }
+
+/** Colori scelti a mano per le categorie (quelle non scelte usano il colore automatico). */
+export function getTagColors(): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const r of db.getAllSync<{ tag: string; color: string }>('SELECT tag, color FROM tag_colors')) out[r.tag] = r.color;
+  return out;
+}
+
+export function setTagColor(tag: string, color: string) {
+  db.runSync('INSERT INTO tag_colors (tag, color) VALUES (?, ?) ON CONFLICT(tag) DO UPDATE SET color = excluded.color', tag, color);
+}
+
+export function setInForecast(id: number, on: boolean) {
+  db.runSync('UPDATE lines SET in_forecast = ? WHERE id = ?', on ? 1 : 0, id);
+}
+
+/** "Togli il conto": cancello i saldi impostati, l'app torna a mostrare solo spese ed entrate. */
+export function deleteBalances() {
+  db.runSync("DELETE FROM lines WHERE kind = 'balance'");
+}
+
+export const hasBalance = () =>
+  (db.getFirstSync<{ n: number }>("SELECT COUNT(*) AS n FROM lines WHERE kind = 'balance'")?.n ?? 0) > 0;
 
 // ---------- Spese fisse ----------
 
-interface SeriesRow { id: number; root_id: number; text: string; every: number; unit: string; start_date: string; end_month: string | null }
+export interface RecurringRule {
+  id: number;
+  raw: string;
+  kind: 'expense' | 'income' | 'note'; // note = promemoria fisso senza cifra
+  description: string;
+  amountCents: number;
+  isEstimate: boolean;
+  rangeCents: [number, number] | null;
+  tag: string | null;
+  day: number;
+  startYm: string;
+  every: number;
+  /** 'month' (di base) o 'week'. */
+  unit: Unit;
+  /** Per le settimanali: il primo giorno. */
+  startDate: string | null;
+}
 
-/** Cosa dice la riga sulla ripetizione (dal parser). */
-export interface RepeatInfo { recurring: boolean; every: number; unit: Unit; date: string }
+interface RuleRow {
+  id: number; raw: string; kind: string; description: string; amount_cents: number; is_estimate: number;
+  range_lo: number | null; range_hi: number | null; tag: string | null; day: number; start_ym: string;
+  every: number; unit?: string | null; start_date?: string | null;
+}
 
-/** Ripetizioni future non ancora arrivate: si tolgono e si rifanno quando la regola cambia. */
-function dropFutureCopies(seriesId: number, rootId: number, today: string) {
-  for (const r of db.getAllSync<{ id: number; written: string }>(
-    'SELECT id, written FROM lines WHERE series_id = ? AND id <> ? AND written > ?', seriesId, rootId, today,
-  )) {
-    removeRow(r.id);
-    db.runSync('DELETE FROM series_log WHERE series_id = ? AND date = ?', seriesId, r.written);
-  }
+const toRule = (r: RuleRow): RecurringRule => ({
+  id: r.id,
+  raw: r.raw,
+  kind: r.kind as RecurringRule['kind'],
+  description: r.description,
+  amountCents: r.amount_cents,
+  isEstimate: r.is_estimate === 1,
+  rangeCents: r.range_lo !== null && r.range_hi !== null ? [r.range_lo, r.range_hi] : null,
+  tag: r.tag,
+  day: r.day,
+  startYm: r.start_ym,
+  every: r.every ?? 1,
+  unit: r.unit === 'week' ? 'week' : 'month',
+  startDate: r.start_date ?? null,
+});
+
+/** Spese fisse attive, per giorno del mese. */
+export function listRecurring(): RecurringRule[] {
+  return db.getAllSync<RuleRow>('SELECT * FROM recurring WHERE end_ym IS NULL ORDER BY day, id').map(toRule);
+}
+
+/** Nuova spesa fissa: il giorno e il primo mese vengono dalla data letta ("il 5" → prossimo 5). */
+export function createRecurring(p: ParsedLine, dayOverride?: number): number {
+  const res = db.runSync(
+    `INSERT INTO recurring (raw, kind, description, amount_cents, is_estimate, range_lo, range_hi, tag, day, start_ym, every, created_at, unit, start_date)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    p.raw.trim(), p.kind, p.description, p.amountCents ?? 0, p.isEstimate ? 1 : 0,
+    p.rangeCents?.[0] ?? null, p.rangeCents?.[1] ?? null, p.tag, dayOverride ?? Number(p.date.slice(8, 10)), ymOf(p.date),
+    p.every, new Date().toISOString(), p.unit === 'week' ? 'week' : 'month', p.date,
+  );
+  return res.lastInsertRowId;
 }
 
 /**
- * Dopo aver scritto una riga normale (non una ripetizione): se dice "ogni mese"… diventa una spesa fissa;
- * se lo era e ora non lo dice più, smette. Le ripetizioni di altri mesi si scrivono e si cambiano da sole.
+ * Crea le righe previste delle spese fisse per tutti i mesi fino a "upTo" (compreso) che non sono ancora state generate.
+ * Restituisce gli id delle righe nuove, per programmare le notifiche.
  */
-export function syncSeries(line: Line, info: RepeatInfo, today: string) {
-  const s = line.seriesId === null ? null : db.getFirstSync<SeriesRow>('SELECT * FROM series WHERE id = ?', line.seriesId);
-  if (s && (s.root_id !== line.id || s.end_month !== null)) return; // ripetizione (cambia solo lei) o fissa già fermata
-  const manual = db.getFirstSync<{ m: number }>('SELECT repeat_manual AS m FROM lines WHERE id = ?', line.id)?.m === 1;
-  if (manual && info.recurring) {
-    // Ripetizione scelta dal menu: dal testo prendo solo testo e giorno.
-    if (!s) return;
-    db.withTransactionSync(() => {
-      dropFutureCopies(s.id, line.id, today);
-      db.runSync('UPDATE series SET text = ?, start_date = ? WHERE id = ?', line.text, info.date, s.id);
-      prelog(s.id, { startDate: info.date, every: s.every, unit: toUnit(s.unit) }, today);
-    });
-    return;
-  }
-  // Tolte le parole "ogni…": da qui in poi il testo torna a decidere.
-  if (manual) db.runSync('UPDATE lines SET repeat_manual = 0 WHERE id = ?', line.id);
+export function ensureRecurring(upTo: string): number[] {
+  const created: number[] = [];
+  const now = new Date().toISOString();
   db.withTransactionSync(() => {
-    if (!s) {
-      if (!info.recurring) return;
-      const id = db.runSync(
-        'INSERT INTO series (root_id, text, every, unit, start_date) VALUES (?, ?, ?, ?, ?)',
-        line.id, line.text, info.every, info.unit, info.date,
-      ).lastInsertRowId;
-      db.runSync('UPDATE lines SET series_id = ? WHERE id = ?', id, line.id);
-      return;
-    }
-    if (!info.recurring) {
-      // Non si ripete più: la riga resta normale, le ripetizioni già passate restano anche loro.
-      stopSeriesRow(s.id, line.id, today);
-      db.runSync('UPDATE lines SET series_id = NULL WHERE id = ?', line.id);
-      return;
-    }
-    dropFutureCopies(s.id, line.id, today);
-    db.runSync('UPDATE series SET text = ?, every = ?, unit = ?, start_date = ? WHERE id = ?',
-      line.text, info.every, info.unit, info.date, s.id);
-    prelog(s.id, { startDate: info.date, every: info.every, unit: info.unit }, today);
-  });
-}
-
-const toUnit = (u: string): Unit => (u === 'week' ? 'week' : 'month');
-
-/** Segna come già fatte le volte fino a oggi della regola: cambiandola non spuntano ripetizioni nel passato. */
-function prelog(seriesId: number, rule: SeriesRule, today: string) {
-  for (const d of occurrences(rule, today.slice(0, 7))) {
-    if (d <= today) db.runSync('INSERT OR IGNORE INTO series_log (series_id, date) VALUES (?, ?)', seriesId, d);
-  }
-}
-
-/** Come si ripete una spesa fissa; active = false se è stata fermata. */
-export interface SeriesInfo { every: number; unit: Unit; active: boolean }
-
-export function getSeriesInfo(seriesId: number): SeriesInfo | null {
-  const s = db.getFirstSync<SeriesRow>('SELECT * FROM series WHERE id = ?', seriesId);
-  return s ? { every: s.every, unit: toUnit(s.unit), active: s.end_month === null } : null;
-}
-
-/** Menu del ↻: nuova regola (riparte anche se era fermata). Le ripetizioni future si rifanno. */
-export function setSeriesRule(seriesId: number, every: number, unit: Unit, today: string) {
-  const s = db.getFirstSync<SeriesRow>('SELECT * FROM series WHERE id = ?', seriesId);
-  if (!s) return;
-  db.withTransactionSync(() => {
-    dropFutureCopies(s.id, s.root_id, today);
-    db.runSync('UPDATE series SET every = ?, unit = ?, end_month = NULL WHERE id = ?', every, unit, s.id);
-    db.runSync('UPDATE lines SET repeat_manual = 1, series_id = ? WHERE id = ?', s.id, s.root_id);
-    prelog(s.id, { startDate: s.start_date, every, unit }, today);
-  });
-}
-
-/**
- * Menu del ↻: "Ferma" = niente più ripetizioni da oggi, le righe restano fisse (↻);
- * "Non si ripete" (keepFixed = false) = la prima riga torna normale, senza ↻.
- */
-export function stopSeries(seriesId: number, today: string, keepFixed: boolean) {
-  const s = db.getFirstSync<SeriesRow>('SELECT * FROM series WHERE id = ?', seriesId);
-  if (!s) return;
-  db.withTransactionSync(() => {
-    stopSeriesRow(s.id, s.root_id, today);
-    db.runSync('UPDATE lines SET repeat_manual = 1 WHERE id = ?', s.root_id);
-    if (!keepFixed) db.runSync('UPDATE lines SET series_id = NULL WHERE id = ?', s.root_id);
-  });
-}
-
-/** Mette nelle pagine le ripetizioni delle spese fisse fino al mese upTo (compreso), in cima alla pagina. */
-export function ensureSeries(upTo: string) {
-  db.withTransactionSync(() => {
-    for (const s of db.getAllSync<SeriesRow>('SELECT * FROM series WHERE end_month IS NULL')) {
-      const done = new Set(db.getAllSync<{ date: string }>('SELECT date FROM series_log WHERE series_id = ?', s.id).map((r) => r.date));
-      for (const date of occurrences({ startDate: s.start_date, every: s.every, unit: toUnit(s.unit) }, upTo)) {
-        if (done.has(date)) continue;
-        const month = date.slice(0, 7);
-        db.runSync('UPDATE lines SET pos = pos + 1 WHERE month = ?', month);
-        db.runSync('INSERT INTO lines (month, pos, text, written, series_id) VALUES (?, 0, ?, ?, ?)', month, s.text, date, s.id);
-        db.runSync('INSERT INTO series_log (series_id, date) VALUES (?, ?)', s.id, date);
+    for (const r of db.getAllSync<RuleRow>('SELECT * FROM recurring WHERE end_ym IS NULL').map(toRule)) {
+      const done = new Set(
+        db.getAllSync<{ ym: string }>('SELECT ym FROM recurring_log WHERE recurring_id = ?', r.id).map((x) => x.ym),
+      );
+      for (const { key, date } of ruleOccurrences(r, upTo)) {
+        if (done.has(key)) continue;
+        const res = db.runSync(
+          `INSERT INTO lines (raw, kind, description, amount_cents, is_estimate, range_lo, range_hi, date, tag, status, created_at, recurring_id)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'planned', ?, ?)`,
+          instanceRaw(r), r.kind, r.description, r.kind === 'note' ? null : r.amountCents, r.isEstimate ? 1 : 0,
+          r.rangeCents?.[0] ?? null, r.rangeCents?.[1] ?? null, date, r.tag, now, r.id,
+        );
+        db.runSync('INSERT INTO recurring_log (recurring_id, ym) VALUES (?, ?)', r.id, key);
+        created.push(res.lastInsertRowId);
       }
     }
   });
+  return created;
+}
+
+/** Righe future ancora da pagare di una spesa fissa (vengono tolte se la fermo o la cambio). */
+function futurePlanned(ruleId: number, today: string): Line[] {
+  return db
+    .getAllSync<Row>("SELECT * FROM lines WHERE recurring_id = ? AND status = 'planned' AND date > ?", ruleId, today)
+    .map(toLine);
+}
+
+/** Smetto una spesa fissa: niente più righe nuove, tolgo quelle future non ancora pagate (restituite per le notifiche). */
+export function stopRecurring(ruleId: number, today: string): Line[] {
+  const gone = futurePlanned(ruleId, today);
+  db.withTransactionSync(() => {
+    db.runSync('UPDATE recurring SET end_ym = ? WHERE id = ?', ymOf(today), ruleId);
+    for (const l of gone) db.runSync('DELETE FROM lines WHERE id = ?', l.id);
+  });
+  return gone;
+}
+
+/**
+ * Cambio una spesa fissa (testo, giorno, frequenza): aggiorno la regola e rigenero le righe future non ancora pagate.
+ * Se cambiano giorno o frequenza, il conteggio riparte dal mese corrente.
+ */
+export function updateRecurring(
+  ruleId: number,
+  p: ParsedLine,
+  day: number,
+  every: number,
+  today: string,
+): Line[] {
+  const gone = futurePlanned(ruleId, today);
+  const before = db.getFirstSync<RuleRow>('SELECT * FROM recurring WHERE id = ?', ruleId);
+  const scheduleChanged = !before || before.day !== day || (before.every ?? 1) !== every;
+  // Nuova partenza: questo mese se il giorno non è ancora passato, altrimenti il prossimo.
+  const thisYm = ymOf(today);
+  const startYm = !scheduleChanged ? before!.start_ym
+    : instanceDate(thisYm, day) >= today ? thisYm : nextYm(thisYm);
+  db.withTransactionSync(() => {
+    db.runSync(
+      `UPDATE recurring SET raw = ?, kind = ?, description = ?, amount_cents = ?, is_estimate = ?, range_lo = ?, range_hi = ?,
+         tag = ?, day = ?, every = ?, start_ym = ? WHERE id = ?`,
+      p.raw.trim(), p.kind, p.description, p.amountCents ?? 0, p.isEstimate ? 1 : 0,
+      p.rangeCents?.[0] ?? null, p.rangeCents?.[1] ?? null, p.tag, day, every, startYm, ruleId,
+    );
+    for (const l of gone) {
+      db.runSync('DELETE FROM lines WHERE id = ?', l.id);
+      db.runSync('DELETE FROM recurring_log WHERE recurring_id = ? AND (ym = ? OR ym = ?)', ruleId, ymOf(l.date), l.date);
+    }
+    // Se ricomincia da questo mese e la riga del mese non era ancora stata pagata, la rigenero con i dati nuovi.
+    // (solo i mesi in cui non c'è già una riga, per esempio una già pagata: così non si duplica)
+    if (scheduleChanged) {
+      db.runSync(
+        `DELETE FROM recurring_log WHERE recurring_id = ? AND ym >= ?
+           AND ym NOT IN (SELECT substr(date, 1, 7) FROM lines WHERE recurring_id = ?)`,
+        ruleId, startYm, ruleId,
+      );
+    }
+  });
+  return gone;
+}
+
+const nextYm = (ym: string) => {
+  const [y, m] = ym.split('-').map(Number);
+  return m === 12 ? `${y + 1}-01` : `${y}-${String(m + 1).padStart(2, '0')}`;
+};
+
+/** Le fisse non vanno confermate a mano: quando arriva il giorno contano da sole come fatte. */
+/** Previste (non fisse) con il giorno passato: diventano spese/entrate fatte, come le fisse. */
+export function settlePlanned(today: string) {
+  db.runSync(
+    "UPDATE lines SET status = 'done' WHERE recurring_id IS NULL AND status = 'planned' AND date < ? AND kind IN ('expense', 'income')",
+    today,
+  );
+}
+
+export function settleFixed(today: string) {
+  db.runSync("UPDATE lines SET status = 'done' WHERE recurring_id IS NOT NULL AND status = 'planned' AND date <= ?", today);
+}
+
+/** Previste da oggi in poi: le loro notifiche vengono riallineate a ogni apertura. */
+export function plannedFromIds(today: string): number[] {
+  return db
+    .getAllSync<{ id: number }>(
+      "SELECT id FROM lines WHERE status = 'planned' AND date >= ? AND (kind IN ('expense', 'income') OR recurring_id IS NOT NULL)",
+      today,
+    )
+    .map((r) => r.id);
+}
+
+export function getSetting(key: string): string | null {
+  return db.getFirstSync<{ value: string }>('SELECT value FROM settings WHERE key = ?', key)?.value ?? null;
+}
+
+export function setSetting(key: string, value: string) {
+  db.runSync('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value', key, value);
+}
+
+export interface CalendarItem { ym: string; day: number; description: string; amountCents: number; isEstimate: boolean }
+
+/** Previste non fisse, per il calendario (pallino arancione). */
+export function plannedForCalendar(): CalendarItem[] {
+  return db
+    .getAllSync<{ date: string; description: string; amount_cents: number; is_estimate: number }>(
+      `SELECT date, description, amount_cents, is_estimate FROM lines
+       WHERE status = 'planned' AND recurring_id IS NULL AND kind IN ('expense', 'income') AND amount_cents IS NOT NULL
+         AND in_forecast <> 0
+       ORDER BY date, id`,
+    )
+    .map((r) => ({
+      ym: r.date.slice(0, 7),
+      day: Number(r.date.slice(8, 10)),
+      description: r.description || 'spesa',
+      amountCents: r.amount_cents,
+      isEstimate: !!r.is_estimate,
+    }));
+}
+
+/** Cambio solo la data di una riga (toccando il giorno). */
+export function setDate(id: number, date: string, status: Status, raw: string) {
+  db.runSync('UPDATE lines SET date = ?, status = ?, raw = ? WHERE id = ?', date, status, raw, id);
+}
+
+/** "Annulla" dopo aver eliminato una fissa: la regola torna attiva. */
+export function resumeRecurring(ruleId: number) {
+  db.runSync('UPDATE recurring SET end_ym = NULL WHERE id = ?', ruleId);
+}
+
+/** Giorno di una spesa fissa (0 = senza data). */
+export function ruleDay(ruleId: number): number | null {
+  return db.getFirstSync<{ day: number }>('SELECT day FROM recurring WHERE id = ?', ruleId)?.day ?? null;
+}
+
+/**
+ * Tolgo la ricorrenza: la fissa smette di esistere. La riga del mese "keepYm" (e quelle già passate) restano
+ * come righe normali; le righe future non ancora pagate degli altri mesi spariscono (restituite per le notifiche).
+ */
+export function removeRecurrence(ruleId: number, keepYm: string, today: string): Line[] {
+  const gone = db
+    .getAllSync<Row>(
+      "SELECT * FROM lines WHERE recurring_id = ? AND status = 'planned' AND date > ? AND substr(date, 1, 7) <> ?",
+      ruleId, today, keepYm,
+    )
+    .map(toLine);
+  db.withTransactionSync(() => {
+    for (const l of gone) db.runSync('DELETE FROM lines WHERE id = ?', l.id);
+    db.runSync('UPDATE lines SET recurring_id = NULL WHERE recurring_id = ?', ruleId);
+    db.runSync('DELETE FROM recurring_log WHERE recurring_id = ?', ruleId);
+    db.runSync('DELETE FROM recurring WHERE id = ?', ruleId);
+  });
+  return gone;
+}
+
+/**
+ * Fisse dei mesi non ancora creati (le righe si creano solo fino al mese dopo): per il bilancio di fine anno.
+ * Importo con segno: spesa positiva, entrata negativa. I promemoria senza cifra non contano.
+ */
+export function projectedFixed(upToYm: string): { ym: string; amountCents: number; isEstimate: boolean }[] {
+  const out: { ym: string; amountCents: number; isEstimate: boolean }[] = [];
+  for (const r of db.getAllSync<RuleRow>('SELECT * FROM recurring WHERE end_ym IS NULL').map(toRule)) {
+    if (r.kind === 'note') continue;
+    const done = new Set(
+      db.getAllSync<{ ym: string }>('SELECT ym FROM recurring_log WHERE recurring_id = ?', r.id).map((x) => x.ym),
+    );
+    for (const { key, date } of ruleOccurrences(r, upToYm)) {
+      if (!done.has(key)) out.push({ ym: date.slice(0, 7), amountCents: r.amountCents, isEstimate: r.isEstimate });
+    }
+  }
+  return out;
+}
+
+/** Ordine scelto a mano: salvo la posizione di ogni riga del mese nell'ordine dato. */
+export function setPositions(ids: number[]) {
+  db.withTransactionSync(() => {
+    ids.forEach((id, i) => db.runSync('UPDATE lines SET pos = ? WHERE id = ?', (i + 1) * 10, id));
+  });
+}
+
+/** Promemoria di una sola riga (null = usa quelli generali). */
+export function setLineReminder(id: number, json: string | null) {
+  db.runSync('UPDATE lines SET reminder = ? WHERE id = ?', json, id);
+}
+
+/** Promemoria di una spesa fissa: valgono per tutti i suoi mesi (null = quelli generali). */
+export function setRuleReminder(ruleId: number, json: string | null) {
+  db.runSync('UPDATE recurring SET reminder = ? WHERE id = ?', json, ruleId);
+}
+
+export function getRuleReminder(ruleId: number): string | null {
+  return db.getFirstSync<{ reminder: string | null }>('SELECT reminder FROM recurring WHERE id = ?', ruleId)?.reminder ?? null;
+}
+
+/** Righe future (ancora previste) di una fissa: per riprogrammarne le notifiche. */
+export function plannedOfRule(ruleId: number, today: string): number[] {
+  return db
+    .getAllSync<{ id: number }>("SELECT id FROM lines WHERE recurring_id = ? AND status = 'planned' AND date >= ?", ruleId, today)
+    .map((r) => r.id);
+}
+
+/** Previste e fisse ancora da pagare, da oggi in poi: per la pagina Notifiche ("per ogni spesa"). */
+export function upcomingPlanned(today: string, limit = 60): Line[] {
+  return db
+    .getAllSync<Row>(
+      `SELECT * FROM lines WHERE status = 'planned' AND date >= ? AND in_forecast <> 0
+         AND (kind IN ('expense', 'income') OR recurring_id IS NOT NULL) ORDER BY date, id LIMIT ?`,
+      today, limit,
+    )
+    .map(toLine);
+}
+
+/** Pallino di una riga: null = nessuno, 0 = vuoto, 1 = spuntato. */
+export function setCheckbox(id: number, value: number | null) {
+  db.runSync('UPDATE lines SET checkbox = ? WHERE id = ?', value, id);
+}
+
+/**
+ * Cambio ogni quanto si ripete una fissa (menu Ripeti): mesi o settimane, partendo dalla data "anchor"
+ * (la riga su cui l'ho cambiata). Tolgo le righe future non pagate e le rigenero; quelle che restano non si duplicano.
+ */
+export function setRuleSchedule(ruleId: number, unit: Unit, every: number, anchor: string, today: string): Line[] {
+  const gone = futurePlanned(ruleId, today);
+  db.withTransactionSync(() => {
+    for (const l of gone) db.runSync('DELETE FROM lines WHERE id = ?', l.id);
+    db.runSync('DELETE FROM recurring_log WHERE recurring_id = ?', ruleId);
+    db.runSync(
+      'UPDATE recurring SET unit = ?, every = ?, start_ym = ?, start_date = ?, day = CASE WHEN ? = \'week\' THEN day ELSE ? END WHERE id = ?',
+      unit, every, ymOf(anchor), anchor, unit, Number(anchor.slice(8, 10)), ruleId,
+    );
+    // le righe rimaste (già pagate o di oggi) contano come già create: sia il mese sia il giorno
+    // (mensile: il mese conta come fatto se la riga rimasta non è prima della data scelta in quello stesso mese)
+    for (const r of db.getAllSync<{ date: string }>('SELECT date FROM lines WHERE recurring_id = ?', ruleId)) {
+      if (unit === 'week') db.runSync('INSERT INTO recurring_log (recurring_id, ym) VALUES (?, ?)', ruleId, r.date);
+      else if (!(r.date.slice(0, 7) === anchor.slice(0, 7) && r.date < anchor)) {
+        db.runSync('INSERT INTO recurring_log (recurring_id, ym) VALUES (?, ?)', ruleId, r.date.slice(0, 7));
+      }
+    }
+  });
+  return gone;
+}
+
+/** Data della prossima riga ancora da pagare di una fissa (da oggi in poi), o null. */
+export function nextDateOfRule(ruleId: number, today: string): string | null {
+  return db.getFirstSync<{ date: string }>(
+    "SELECT date FROM lines WHERE recurring_id = ? AND status = 'planned' AND date >= ? ORDER BY date LIMIT 1", ruleId, today,
+  )?.date ?? null;
 }
