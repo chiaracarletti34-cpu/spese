@@ -419,3 +419,19 @@ test('parole comuni restano nella descrizione', () => {
   expect(p('uscita con amici 30')).toMatchObject({ kind: 'expense', description: 'uscita con amici' });
   expect(p("biglietto d'entrata 10")).toMatchObject({ kind: 'expense', description: "biglietto d'entrata" });
 });
+
+describe('più numeri: vince quello con euro o € (gli altri restano nel nome)', () => {
+  test.each([
+    ['Palestra 30 euro 12', 'Palestra 12', 3000],
+    ['Palestra 30€ 12', 'Palestra 12', 3000],
+    ['Palestra 30 € 12', 'Palestra 12', 3000],
+    ['Palestra €30 12', 'Palestra 12', 3000],
+  ])('%s → %s, %i', (s, desc, cents) => {
+    const r = p(s);
+    expect(r.description).toBe(desc);
+    expect(r.amountCents).toBe(cents);
+  });
+  test('senza euro resta l\'ultimo numero', () => {
+    expect(p('pizza 2 persone 12').amountCents).toBe(1200);
+  });
+});

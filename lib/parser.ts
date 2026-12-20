@@ -373,15 +373,23 @@ function findTime(tokens: string[], skip: Set<number>): { used: number[]; time: 
 }
 
 function findAmount(tokens: string[], skip: Set<number>): AmountMatch | null {
+  // Più numeri nella riga: vince l'ultimo, ma se uno ha "€" o "euro" vince lui ("palestra 30 euro 12" → 30).
   let found: AmountMatch | null = null;
+  let withCurrency: AmountMatch | null = null;
   for (let i = 0; i < tokens.length; i++) {
     if (skip.has(i)) continue;
     const m = amountAt(tokens, i);
     if (m && !m.used.some((u) => skip.has(u))) {
       found = m;
-      i = m.used[m.used.length - 1];
+      const end = m.used[m.used.length - 1];
+      const next = tokens[end + 1]?.toLowerCase();
+      if (m.used.some((u) => tokens[u].includes('€')) || (next !== undefined && !skip.has(end + 1) && CURRENCY_WORDS.has(next))) {
+        withCurrency = m;
+      }
+      i = end;
     }
   }
+  if (withCurrency) found = withCurrency;
   if (!found) return null;
 
   // Parole accessorie attaccate all'importo: "circa 50", "50 circa", "~ 50", "50 €", "50 euro"
