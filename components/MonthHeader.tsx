@@ -4,6 +4,7 @@ import { formatEuro } from '../lib/format';
 import type { BalanceValue } from '../lib/balance';
 import type { Totals } from '../lib/totals';
 import type { Theme } from '../lib/theme';
+import { useSwipeMonth } from '../lib/useSwipeMonth';
 import type { DetailKind } from './DetailSheet';
 import { Bell } from './LineRow';
 
@@ -34,12 +35,14 @@ interface Props {
 
 export function MonthHeader(p: Props) {
   const { totals: t, theme } = p;
+  // scorro in cima verso sinistra = mese dopo, verso destra = mese prima
+  const swipe = useSwipeMonth(p.onPrev, p.onNext);
 
   // In alto: Speso, Da spendere, Totale (tocco = le righe); sotto il saldo totale a fine mese (tocco = saldo conto).
   const pre = (has: boolean, v: number) => (has && v ? '≈ ' : '');
 
   return (
-    <View style={styles.wrap}>
+    <View style={styles.wrap} {...swipe}>
       <View style={styles.titleRow}>
         <Pressable onPress={p.onPrev} hitSlop={16}>
           <Text style={[styles.arrow, { color: theme.faint }]}>‹</Text>

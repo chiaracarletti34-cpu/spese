@@ -1,11 +1,11 @@
 // Il mese nel calendario. In alto il mese e le uscite del mese; la griglia dei giorni con,
 // sotto il numero, l'importo del giorno (−46 / +30) e i pallini: blu fisse, arancione previste.
 // In fondo il bilancio di fine mese. Swipe a destra/sinistra = mese prima/dopo. Tocco su un giorno = nota.
-import { useMemo } from 'react';
-import { PanResponder, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { formatNumber, monthName } from '../lib/format';
 import type { MonthRef } from '../lib/parser';
 import type { Theme } from '../lib/theme';
+import { useSwipeMonth } from '../lib/useSwipeMonth';
 
 /** amountCents: spesa positiva, entrata negativa. */
 export interface DayItem {
@@ -60,24 +60,16 @@ export function MonthDays({ month, today, items, totalOut, totalApprox, onOpenBa
     byDay.set(d, s);
   }
 
-  const swipe = useMemo(
-    () =>
-      PanResponder.create({
-        onMoveShouldSetPanResponder: (_, g) => Math.abs(g.dx) > 20 && Math.abs(g.dx) > Math.abs(g.dy) * 2,
-        onPanResponderRelease: (_, g) => {
-          if (g.dx < -50) onNext();
-          else if (g.dx > 50) onPrev();
-        },
-      }),
-    [onNext, onPrev],
-  );
+  // scorro verso sinistra = mese dopo, verso destra = mese prima (anche sopra i giorni da toccare)
+  const swipe = useSwipeMonth(onPrev, onNext);
+
 
   const colorOf = (it: DayItem) => (it.amountCents < 0 ? theme.green : it.fixed ? theme.accent : theme.orange);
   const isToday = (d: number) => today.y === month.y && today.m === month.m && today.d === d;
 
   return (
     <ScrollView contentContainerStyle={styles.content}>
-      <View {...swipe.panHandlers}>
+      <View {...swipe}>
         <Pressable onPress={onBack} hitSlop={12} style={styles.back}>
           <Text style={[styles.backText, { color: theme.orange }]}>{backLabel}</Text>
         </Pressable>

@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { monthName } from '../lib/format';
 import type { Theme } from '../lib/theme';
+import { useSwipeMonth } from '../lib/useSwipeMonth';
 
 interface Props {
   /** Oggi, YYYY-MM-DD. */
@@ -32,9 +33,11 @@ export function MiniMonth({ today, value, allowPast, theme, onPick }: Props) {
   const lead = (new Date(view.y, view.m - 1, 1).getDay() + 6) % 7; // lunedì = prima colonna
   const cells: (number | null)[] = [...Array(lead).fill(null), ...Array.from({ length: days }, (_, i) => i + 1)];
   const noBack = !allowPast && view.y === ty && view.m === tm;
+  // scorro verso sinistra = mese dopo, verso destra = mese prima
+  const swipe = useSwipeMonth(() => !noBack && shift(-1), () => shift(1));
 
   return (
-    <View>
+    <View {...swipe}>
       <View style={styles.head}>
         <Pressable onPress={() => shift(-1)} disabled={noBack} hitSlop={12}>
           <Text style={[styles.arrow, { color: noBack ? theme.faint : theme.accent }]}>‹</Text>
