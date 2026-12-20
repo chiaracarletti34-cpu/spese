@@ -15,6 +15,7 @@ import {
 import { AccountSheet } from '../components/AccountSheet';
 import { NotificationsSheet } from '../components/NotificationsSheet';
 import { AlertMenu, type MenuItem } from '../components/AlertMenu';
+import { DayPicker } from '../components/DayPicker';
 import { Bell } from '../components/LineRow';
 import { ALERT_OPTIONS, alertLabel, defaultAlerts, parseLineAlerts, type LineAlerts } from '../lib/alerts';
 import { getReminderConfig, setReminderConfig } from '../lib/settings';
@@ -30,7 +31,7 @@ import { MonthHeader, type MonthPosition } from '../components/MonthHeader';
 import { Toast } from '../components/Toast';
 import { currentMonth, monthEnd, monthOf, sameMonth, shiftMonth, todayIso } from '../lib/dates';
 import { reparse, statusAfterEdit, statusForNew } from '../lib/entries';
-import { formatEuro, formatMonth, formatNumber, monthName } from '../lib/format';
+import { formatEuro, formatMonth, formatNumber, formatShortDate, monthName } from '../lib/format';
 import { cancelReminder, onReminderOpened, resyncAll, syncReminder } from '../lib/notifications';
 import { rawWithAmount } from '../lib/reminder';
 import { parseLine, type MonthRef } from '../lib/parser';
@@ -469,6 +470,26 @@ export default function NoteScreen() {
       reload();
     } else setPendingCheck((v) => !v);
   };
+  // Campanella nella riga in modifica: salvo il testo, poi avviso; senza data futura prima il giorno.
+  const [dayPick, setDayPick] = useState<{ id: number; y: number } | null>(null);
+  const bellFromRow = (line: Line, text: string, y: number) => {
+    endEdit(line, text);
+    const l = getLine(line.id);
+    if (!l) return; // diventata fissa: l'avviso si mette dalla campanella sulla riga
+    if (l.status === 'planned') setRowMenu({ y, ...buildAlertMenu(l) });
+    else setDayPick({ id: l.id, y });
+  };
+  const pickDay = (iso: string) => {
+    const pick = dayPick;
+    setDayPick(null);
+    const l = pick && getLine(pick.id);
+    if (!pick || !l) return;
+    changeDate(l, `${formatShortDate(iso)}/${iso.slice(0, 4)}`);
+    const after = getLine(l.id);
+    // Dopo la chiusura del calendario apro il menu dell'avviso.
+    if (after?.status === 'planned') setTimeout(() => setRowMenu({ y: pick.y, ...buildAlertMenu(after) }), 400);
+  };
+
   const toolBell = (y: number) => {
     const l = editingLineNow();
     if (l) {
@@ -1034,6 +1055,7 @@ export default function NoteScreen() {
                 onToggleExcluded={() => {}}
                 onOpenRepeat={(text, y) => setRowMenu({ y, ...buildRepeatMenu(item, text) })}
                 onOpenFixed={() => openRepeat(item, item.raw)}
+                onOpenBell={(text, y) => bellFromRow(item, text, y)}
                 onPasteLines={(text) => {
                   // Incollate più righe dentro una riga: la prima prende il posto di questa, le altre si aggiungono.
                   const [first, ...rest] = splitPasted(text);
@@ -1168,6 +1190,14 @@ export default function NoteScreen() {
         }}
         onSchedule={(r, unit, every) => applySchedule(r, unit, every, nextDateOf(r))}
         onCustom={(r) => askCustomRepeat((u, n) => applySchedule(r, u, n, nextDateOf(r)))}
+      />
+      <DayPicker
+        key={dayPick ? `dp${dayPick.id}` : 'dp'}
+        visible={dayPick !== null}
+        today={todayIso()}
+        theme={theme}
+        onPick={pickDay}
+        onClose={() => setDayPick(null)}
       />
       <AlertMenu
         visible={rowMenu !== null}

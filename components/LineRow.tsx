@@ -41,6 +41,8 @@ interface Props {
   onOpenRepeat: (text: string, pageY: number) => void;
   /** Tocco sulla data di una fissa: pannellino della fissa (cosa, quanto, giorno, ogni quanto). */
   onOpenFixed?: () => void;
+  /** Campanella accanto alla riga in modifica: avviso di questa spesa (testo attuale). */
+  onOpenBell?: (text: string, pageY: number) => void;
   /** Barra sopra la tastiera (grassetto, corsivo…) collegata al testo in modifica. */
   accessoryId?: string;
   /** Tocco sulla campanella: impostazioni dei promemoria. */
@@ -181,6 +183,20 @@ export function LineRow(props: Props) {
     content = (
       <View style={styles.editRow}>
         <View style={styles.flex}>{content}</View>
+        {canRepeat && props.onOpenBell && (
+          // Campanella = avviso di questa spesa (senza data chiede prima il giorno)
+          <Pressable
+            onPress={(e) => {
+              handled.current = true;
+              props.onOpenBell?.(draft, e.nativeEvent.pageY);
+            }}
+            hitSlop={10}
+            style={styles.repeatBtn}
+            accessibilityLabel="Avviso"
+          >
+            <Bell color={theme.faint} />
+          </Pressable>
+        )}
         {canRepeat && (
           // ↻ = pannellino per renderla fissa (o cambiare la ricorrenza se lo è già)
           <Pressable
