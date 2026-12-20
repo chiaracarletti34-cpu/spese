@@ -937,7 +937,6 @@ export default function NoteScreen() {
             onTitlePress={openCalendar}
             onDetail={openDetail}
             hasFixed={rules.length > 0}
-            onBell={() => setReminderOpen(true)}
             onSelect={() => {
               setEditingId(null);
               Keyboard.dismiss();
