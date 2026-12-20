@@ -1110,7 +1110,6 @@ export default function NoteScreen() {
                 onToggleSelect={() => toggleSelect(item.id)}
                 onToggleExcluded={() => {}}
                 onOpenRepeat={(text, y) => startRepeat(item, text, y)}
-                onOpenFixed={() => openRepeat(item, item.raw)}
                 onOpenBell={(text, y) => bellFromRow(item, text, y)}
                 onPasteLines={(text) => {
                   // Incollate più righe dentro una riga: la prima prende il posto di questa, le altre si aggiungono.

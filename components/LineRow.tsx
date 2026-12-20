@@ -274,9 +274,9 @@ export function LineRow(props: Props) {
             </Pressable>
           )}
           {showDate && dateDraft === null && (
-            // Tocco sulla data = la cambio; sulle fisse (data blu) apre il pannellino della fissa.
+            // Tocco sulla data = la cambio scrivendola (anche sulle fisse: giorno e ricorrenza si scelgono dal ↻)
             <Pressable
-              onPress={() => (fixed && props.onOpenFixed ? props.onOpenFixed() : setDateDraft(formatShortDate(line.date)))}
+              onPress={() => setDateDraft(formatShortDate(line.date))}
               hitSlop={8}
               disabled={props.selecting}
             >
