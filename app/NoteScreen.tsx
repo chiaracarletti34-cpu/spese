@@ -16,7 +16,6 @@ import { AccountSheet } from '../components/AccountSheet';
 import { NotificationsSheet } from '../components/NotificationsSheet';
 import { AlertMenu, type MenuItem } from '../components/AlertMenu';
 import { DayPicker } from '../components/DayPicker';
-import { Bell } from '../components/LineRow';
 import { ALERT_OPTIONS, alertLabel, defaultAlerts, parseLineAlerts, type LineAlerts } from '../lib/alerts';
 import { getReminderConfig, setReminderConfig } from '../lib/settings';
 import { GroupHeader } from '../components/GroupHeader';
@@ -1328,20 +1327,6 @@ export default function NoteScreen() {
               );
             })}
             <View style={styles.flex} />
-            {/* pallino, avviso, ripeti: come la barra di Note */}
-            <Pressable
-              onPress={toolCheck}
-              hitSlop={6}
-              style={[styles.fmtBtn, pendingCheck && editingId === null && { backgroundColor: theme.highlight }]}
-            >
-              <View style={[styles.toolCircle, { borderColor: theme.text }]} />
-            </Pressable>
-            <Pressable onPress={(e) => toolBell(e.nativeEvent.pageY)} hitSlop={6} style={[styles.fmtBtn, pendingAlerts && editingId === null && { backgroundColor: theme.highlight }]}>
-              <Bell color={theme.text} />
-            </Pressable>
-            <Pressable onPress={(e) => toolRepeat(e.nativeEvent.pageY)} hitSlop={6} style={styles.fmtBtn}>
-              <Text style={[styles.fmtText, { color: theme.text }]}>↻</Text>
-            </Pressable>
             <Pressable onPress={() => Keyboard.dismiss()} hitSlop={8} style={styles.fmtBtn}>
               <Text style={[styles.fmtDone, { color: theme.orange }]}>Fine</Text>
             </Pressable>
