@@ -203,12 +203,12 @@ export default function NoteScreen() {
       line,
       rule,
       target: rule
-        ? { title: 'Spesa fissa', text: instanceRaw(rule), day: rule.day, every: rule.every, canStop: true }
-        : { title: 'Rendi fissa', text: base, day: Number(line.date.slice(8, 10)), every: 1, canStop: false },
+        ? { title: 'Spesa fissa', text: instanceRaw(rule), day: rule.day, every: rule.every, unit: rule.unit ?? 'month', date: line.date, canStop: true }
+        : { title: 'Rendi fissa', text: base, day: Number(line.date.slice(8, 10)), every: 1, unit: 'month' as Unit, date: line.date, canStop: false },
     });
   };
 
-  const saveRepeat = (text: string, day: number, every: number) => {
+  const saveRepeat = (text: string, day: number, every: number, unit: Unit = 'month', date?: string) => {
     if (!repeat) return;
     const { line, rule } = repeat;
     const p = parseLine(text);
@@ -216,15 +216,24 @@ export default function NoteScreen() {
     setRepeat(null);
     let startYm: string;
     if (rule) {
-      // già fissa: cambio la regola (questo mese e i successivi non ancora pagati)
-      updateRecurring(rule.id, p, day, every, todayIso()).forEach((l) => cancelReminder(l));
+      // già fissa: prima testo e importo (stesso giorno e frequenza)…
+      const oldUnit = rule.unit ?? 'month';
+      if (day === 0 || !date) {
+        updateRecurring(rule.id, p, day, every, todayIso()).forEach((l) => cancelReminder(l));
+      } else {
+        updateRecurring(rule.id, p, rule.day, rule.every, todayIso()).forEach((l) => cancelReminder(l));
+        // …poi, se ho cambiato giorno o frequenza, la nuova regola dal giorno scelto nel calendario
+        if (unit !== oldUnit || every !== rule.every || day !== rule.day) {
+          setRuleSchedule(rule.id, unit, every, date, todayIso()).forEach((l) => cancelReminder(l));
+        }
+      }
       startYm = rule.startYm;
     } else if (line) {
-      // riga esistente: diventa fissa dal suo mese, nel giorno scelto
+      // riga esistente: diventa fissa dal giorno scelto nel calendario
       cancelReminder(line);
       deleteLine(line.id);
-      startYm = ymOf(line.date);
-      createRecurring({ ...p, recurring: true, every, date: instanceDate(startYm, day) }, day);
+      startYm = date && day ? ymOf(date) : ymOf(line.date);
+      createRecurring({ ...p, recurring: true, every, unit, date: date && day ? date : instanceDate(startYm, day) }, day);
     } else {
       // riga nuova: parte dal mese che sto guardando; se in questo mese il giorno è già passato, dal prossimo
       const viewYm = `${month.y}-${String(month.m).padStart(2, '0')}`;
@@ -1220,6 +1229,8 @@ export default function NoteScreen() {
       <RepeatSheet
         target={repeat?.target ?? null}
         theme={theme}
+        today={todayIso()}
+        onAskCustom={askCustomRepeat}
         onSave={saveRepeat}
         onStop={stopRepeat}
         onUnrepeat={unrepeat}

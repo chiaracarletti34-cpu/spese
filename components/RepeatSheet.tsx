@@ -2,25 +2,31 @@
 import { KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet } from 'react-native';
 import { RecurrenceEditor } from './RecurrenceEditor';
 import type { Theme } from '../lib/theme';
+import type { Unit } from '../lib/recurring';
 
 export interface RepeatTarget {
   title: string;
   text: string;
   day: number;
   every: number;
+  unit: Unit;
+  /** Data della riga: mese mostrato nel calendario. */
+  date: string;
   canStop: boolean;
 }
 
 interface Props {
   target: RepeatTarget | null;
   theme: Theme;
-  onSave: (text: string, day: number, every: number) => void;
+  onSave: (text: string, day: number, every: number, unit: Unit, date: string) => void;
+  onAskCustom: (done: (unit: Unit, every: number) => void) => void;
+  today: string;
   onStop: () => void;
   onUnrepeat: () => void;
   onClose: () => void;
 }
 
-export function RepeatSheet({ target, theme, onSave, onStop, onUnrepeat, onClose }: Props) {
+export function RepeatSheet({ target, theme, onSave, onAskCustom, today, onStop, onUnrepeat, onClose }: Props) {
   return (
     <Modal visible={target !== null} transparent animationType="fade" onRequestClose={onClose}>
       <KeyboardAvoidingView style={styles.wrap} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
@@ -38,6 +44,10 @@ export function RepeatSheet({ target, theme, onSave, onStop, onUnrepeat, onClose
               initialText={target.text}
               initialDay={target.day}
               initialEvery={target.every}
+              initialUnit={target.unit}
+              initialDate={target.date}
+              today={today}
+              onAskCustom={onAskCustom}
               theme={theme}
               onSave={onSave}
               onCancel={onClose}
