@@ -53,9 +53,10 @@ export function AccountSheet(p: Props) {
     const cents = parseCents(negative ? clean.slice(1) : clean);
     if (cents === null) {
       setError(true);
-      return;
+      return false;
     }
     p.onSave(negative ? -cents : cents);
+    return true;
   };
 
   // Tutto quello che succede dopo il saldo (fatte da quel giorno, previste e fisse fino a fine mese).
@@ -89,7 +90,11 @@ export function AccountSheet(p: Props) {
               autoFocus
               selectTextOnFocus
               onSubmitEditing={save}
-              onBlur={() => !error && setInline(false)}
+              onBlur={() => {
+                // anche toccando fuori salvo quello che ho scritto (pure 0 €)
+                if (text.trim() && text !== formatNumber(shownToday) && !save()) return; // non valido: resto qui
+                setInline(false);
+              }}
             />
             <Text style={[styles.lineValue, { color: theme.secondary }]}> €</Text>
           </View>
@@ -114,21 +119,17 @@ export function AccountSheet(p: Props) {
           const on = m.inForecast !== false;
           const income = m.amountCents < 0;
           return (
-            // Pallino pieno = la conto; tocco (sul pallino o sulla voce) = non la conto (vuoto, barrata) / la riconto
-            <Pressable key={m.id} onPress={() => p.onToggle(m.id)} style={styles.line}>
-              <View
-                style={[
-                  styles.dot,
-                  { borderColor: on ? (income ? theme.green : theme.orange) : theme.faint },
-                  on && { backgroundColor: income ? theme.green : theme.orange },
-                ]}
-              />
-              <Text style={[styles.mDesc, { color: on ? theme.text : theme.faint }, !on && styles.strike]} numberOfLines={1}>
+            // Come in "Da spendere": casella spuntata = la conto; tocco sulla casella o sulla voce = non la conto / la riconto
+            <Pressable key={m.id} onPress={() => p.onToggle(m.id)} style={[styles.line, styles.mRowFull, !on && styles.dim]}>
+              <View style={[styles.check, { borderColor: theme.orange }, on && { backgroundColor: theme.orange }]}>
+                {on && <Text style={styles.checkMark}>✓</Text>}
+              </View>
+              <Text style={[styles.mDate, { color: theme.secondary }]}>{dm(m.date)}</Text>
+              <Text style={[styles.mDesc, { color: m.status === 'planned' ? theme.orange : theme.text }]} numberOfLines={1}>
                 {m.description || (income ? 'entrata' : 'spesa')}
-                <Text style={{ color: theme.faint }}>  {dm(m.date)}</Text>
               </Text>
-              <Text style={[styles.mAmount, { color: !on ? theme.faint : income ? theme.green : theme.text }, !on && styles.strike]}>
-                {income ? '+' : '−'}{formatEuro(Math.abs(m.amountCents))}
+              <Text style={[styles.mAmount, { color: income ? theme.green : m.isEstimate ? theme.faint : theme.secondary }, !on && styles.strike]}>
+                {income ? '+' : ''}{formatEuro(Math.abs(m.amountCents))}
               </Text>
             </Pressable>
           );
@@ -225,11 +226,13 @@ const styles = StyleSheet.create({
   anchorValue: { fontSize: 17, fontWeight: '700', fontVariant: ['tabular-nums'] },
   section: { fontSize: 12, fontWeight: '700', letterSpacing: 1, marginTop: 16, marginBottom: 4 },
   mRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 9 },
-  check: { width: 22, height: 22, borderRadius: 11, borderWidth: 1.5, alignItems: 'center', justifyContent: 'center' },
-  checkMark: { color: '#fff', fontSize: 13, fontWeight: '800' },
-  mDesc: { flex: 1, fontSize: 16 },
-  dot: { width: 20, height: 20, borderRadius: 10, borderWidth: 1.5 },
-  mAmount: { fontSize: 16, fontWeight: '600', fontVariant: ['tabular-nums'] },
+  mDesc: { flex: 1, fontSize: 17 },
+  mRowFull: { justifyContent: 'flex-start', minHeight: 44 },
+  mDate: { fontSize: 14, width: 44, fontVariant: ['tabular-nums'] },
+  check: { width: 22, height: 22, borderRadius: 6, borderWidth: 1.5, alignItems: 'center', justifyContent: 'center' },
+  checkMark: { color: '#fff', fontSize: 14, fontWeight: '800', lineHeight: 16 },
+  dim: { opacity: 0.45 },
+  mAmount: { fontSize: 17, fontVariant: ['tabular-nums'] },
   strike: { textDecorationLine: 'line-through' },
   empty: { fontSize: 14, marginTop: 14 },
   totals: { borderTopWidth: StyleSheet.hairlineWidth, marginTop: 8, paddingTop: 8 },
