@@ -266,15 +266,11 @@ export function LineRow(props: Props) {
               );
             })()}
           </Text>
-          {(planned || (fixed && line.status === 'planned')) && line.kind !== 'balance' && (
-            // Campanella su ogni prevista e fissa: tocco = menu dell'avviso, come su Calendario.
-            // Grigia = automatico; colorata = scelto a mano; chiara = nessun avviso.
+          {props.customAlert && props.hasAlert && (planned || (fixed && line.status === 'planned')) && line.kind !== 'balance' && (
+            // Campanella solo se l'avviso l'ho scelto a mano (l'automatico non si segna): tocco = menu dell'avviso.
+            // Mentre scrivo la riga c'è sempre, nella riga e nella barra sopra la tastiera.
             <Pressable onPress={(e) => props.onBellPress?.(line, e.nativeEvent.pageY)} hitSlop={10} disabled={props.selecting || !props.onBellPress}>
-              <Bell
-                color={
-                  !props.hasAlert ? theme.faint : props.customAlert ? (fixed ? theme.accent : theme.orange) : theme.secondary
-                }
-              />
+              <Bell color={fixed ? theme.accent : theme.orange} />
             </Pressable>
           )}
           {showDate && dateDraft === null && (
