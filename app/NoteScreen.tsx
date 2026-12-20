@@ -16,6 +16,7 @@ import { AccountSheet } from '../components/AccountSheet';
 import { NotificationsSheet } from '../components/NotificationsSheet';
 import { AlertMenu, type MenuItem } from '../components/AlertMenu';
 import { DayPicker } from '../components/DayPicker';
+import { RichInput, type RichApi } from '../components/RichInput';
 import { ALERT_OPTIONS, alertLabel, defaultAlerts, parseLineAlerts, type LineAlerts } from '../lib/alerts';
 import { getReminderConfig, setReminderConfig } from '../lib/settings';
 import { GroupHeader } from '../components/GroupHeader';
@@ -37,7 +38,7 @@ import { parseLine, type MonthRef } from '../lib/parser';
 import { hasLineBreak, splitPasted } from '../lib/paste';
 import { monthTotals } from '../lib/totals';
 import { textStyleFor, type StyleKey } from '../lib/textStyle';
-import { stripMarks, wrapSelection } from '../lib/rich';
+import { stripMarks } from '../lib/rich';
 
 /** Id della barra sopra la tastiera (grassetto, corsivo…). */
 /** Altezza della barra sopra la tastiera. */
@@ -442,21 +443,14 @@ export default function NoteScreen() {
   };
 
   // ---- Stile del testo (barra sopra la tastiera) ----
-  // B / I / U / S agiscono sulla parola (o selezione) del campo dove sto scrivendo.
+  // B / I / U / S agiscono sulla selezione, o su quello che scrivo da lì in poi, nel campo dove sto scrivendo.
   const activeInput = useRef<{ apply: (k: StyleKey) => void; getText?: () => string } | null>(null);
-  const draftSel = useRef({ start: 0, end: 0 });
-  const draftRef = useRef('');
-  const bottomInput = {
-    apply: (k: StyleKey) => {
-      const r = wrapSelection(draftRef.current, draftSel.current, k);
-      setDraft(r.value);
-      draftSel.current = { start: r.start, end: r.end };
-      setTimeout(() => inputRef.current?.setSelection?.(r.start, r.end), 0);
-    },
-  };
+  const bottomRich = useRef<RichApi | null>(null);
+  const bottomInput = { apply: (k: StyleKey) => bottomRich.current?.apply(k) };
+  // Stili attivi al cursore: accendono B I U S nella barra.
+  const [fmtOn, setFmtOn] = useState('');
   const [reminderOpen, setReminderOpen] = useState(false);
   const [reminderCfg, setReminderCfg] = useState(() => getReminderConfig());
-  draftRef.current = draft;
   const toggleFmt = (k: StyleKey) => activeInput.current?.apply(k);
 
   // ---- Pallino, avviso e ripeti dalla barra sopra la tastiera (riga in modifica, o riga nuova in fondo) ----
@@ -1079,6 +1073,7 @@ export default function NoteScreen() {
                 hasAlert={(alertsOf(item)?.alerts ?? defaultAlerts(reminderCfg)).length > 0}
                 customAlert={alertsOf(item) !== null}
                 onInputFocus={(api) => (activeInput.current = api)}
+                onActiveStyle={setFmtOn}
                 line={item}
                 today={today}
                 editing={editingId === item.id}
@@ -1115,11 +1110,13 @@ export default function NoteScreen() {
             }}
             ListFooterComponent={
               <>
-                <TextInput
+                <RichInput
                   ref={inputRef}
-                  style={[styles.input, { color: theme.text, fontWeight: theme.weight }]}
+                  style={[styles.input, { color: theme.text }]}
+                  baseWeight={theme.weight}
                   onFocus={() => (activeInput.current = bottomInput)}
-                  onSelectionChange={(e) => (draftSel.current = e.nativeEvent.selection)}
+                  onApi={(api) => (bottomRich.current = api)}
+                  onActiveStyle={setFmtOn}
                   value={draft}
                   onChangeText={onDraftChange}
                   // multiline: così un testo incollato arriva con i suoi "a capo"; invio = salva la riga
@@ -1312,7 +1309,7 @@ export default function NoteScreen() {
         keyboardHeight > 0 && (
           <View style={[styles.fmtBar, styles.fmtFloat, { bottom: keyboardHeight, backgroundColor: theme.card, borderTopColor: theme.separator }]}>
             {(['b', 'i', 'u', 's'] as StyleKey[]).map((k) => {
-              const on = false;
+              const on = fmtOn.includes(k);
               return (
                 <Pressable
                   key={k}

@@ -8,7 +8,8 @@ import { parseCents } from '../lib/parser';
 import type { ThemeWithWeight as Theme } from '../lib/theme';
 import { hasLineBreak } from '../lib/paste';
 import { textStyleFor, type StyleKey } from '../lib/textStyle';
-import { richSegments, stripMarks, wrapSelection } from '../lib/rich';
+import { richSegments, stripMarks } from '../lib/rich';
+import { RichInput, type RichApi } from './RichInput';
 import { parseLineAlerts } from '../lib/alerts';
 
 interface Props {
@@ -49,6 +50,8 @@ interface Props {
   onBellPress?: (line: Line, pageY: number) => void;
   /** Il campo in modifica diventa quello su cui agisce la barra sopra la tastiera (B, I, U, S). */
   onInputFocus?: (api: { apply: (k: StyleKey) => void; getText: () => string }) => void;
+  /** Stili attivi al cursore (per accendere B I U S nella barra). */
+  onActiveStyle?: (st: string) => void;
   /** Scorri a destra: mette o toglie il pallino (come le liste di Note). */
   onSwipeRight?: () => void;
   /** Tocco sul pallino (righe non previste): spunta / togli spunta. */
@@ -86,15 +89,10 @@ export function LineRow(props: Props) {
   const [draft, setDraft] = useState(line.raw);
   const draftRef = useRef(draft);
   draftRef.current = draft;
-  const sel = useRef({ start: 0, end: 0 });
   const editRef = useRef<ComponentRef<typeof TextInput>>(null);
-  // B / I / U / S sulla parola o sulla selezione
-  const applyStyle = (k: StyleKey) => {
-    const r = wrapSelection(draftRef.current, sel.current, k);
-    setDraft(r.value);
-    sel.current = { start: r.start, end: r.end };
-    setTimeout(() => editRef.current?.setSelection?.(r.start, r.end), 0);
-  };
+  // B / I / U / S: sulla selezione, o su quello che scrivo da qui in poi (si vede subito, senza segni)
+  const rich = useRef<RichApi | null>(null);
+  const applyStyle = (k: StyleKey) => rich.current?.apply(k);
   const [amountDraft, setAmountDraft] = useState<string | null>(null);
   const [dateDraft, setDateDraft] = useState<string | null>(null);
   // Dopo un tocco su un pulsante di ricorrenza la modifica è già chiusa: il blur non deve salvare di nuovo.
@@ -156,12 +154,14 @@ export function LineRow(props: Props) {
   let content;
   if (editing) {
     content = (
-      <TextInput
+      <RichInput
         ref={editRef}
-        style={[styles.text, styles.input, { color: theme.text }, textStyleFor(line.style, theme.weight)]}
-        inputAccessoryViewID={props.accessoryId}
+        style={[styles.text, styles.input, { color: theme.text }]}
+        baseWeight={theme.weight}
+        lineStyle={line.style}
         value={draft}
-        onSelectionChange={(e) => (sel.current = e.nativeEvent.selection)}
+        onApi={(api) => (rich.current = api)}
+        onActiveStyle={props.onActiveStyle}
         onFocus={() => props.onInputFocus?.({ apply: applyStyle, getText: () => draftRef.current })}
         onChangeText={(v) => {
           if (hasLineBreak(v)) props.onPasteLines(v);
