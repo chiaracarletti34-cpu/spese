@@ -1,6 +1,5 @@
 // Elenco delle voci dietro un totale ("Speso", "Entrate", "Previste"), per questo mese e il precedente.
 import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
 import type { Line } from '../db';
 import { formatEuro, formatLineAmount, formatShortDate, monthName } from '../lib/format';
 import type { MonthRef } from '../lib/parser';
@@ -103,18 +102,18 @@ export function DetailSheet({ kind, month, prevMonth, lines, prevLines, theme, o
   const label = kind === 'planned' ? 'Spese previste' : kind === 'fixed' ? 'Spese fisse' : kind === 'due' ? 'Da spendere' : TITLES[kind];
 
   return (
-    <Modal visible animationType="slide" presentationStyle="pageSheet" onRequestClose={onClose}>
-      <SafeAreaView style={[styles.screen, { backgroundColor: theme.bg }]} edges={['bottom']}>
+    // Riquadro che sale dal basso, come "Saldo conto"
+    <Modal visible transparent animationType="fade" onRequestClose={onClose}>
+      <View style={styles.screen}>
+      <Pressable style={styles.backdrop} onPress={onClose} />
+      <View style={[styles.card, { backgroundColor: theme.card }]}>
         <View style={styles.bar}>
           <Text style={[styles.title, { color: theme.text }]}>{TITLES[kind]}</Text>
-          <Pressable onPress={onClose} hitSlop={12}>
-            <Text style={[styles.close, { color: theme.orange }]}>Fine</Text>
-          </Pressable>
         </View>
         <Text style={[styles.compare, { color: theme.secondary }]}>
           {label}: {diff === 0 ? `uguale a ${prevName}` : `${diff > 0 ? '+' : '−'}${formatEuro(Math.abs(diff))} rispetto a ${prevName}`}
         </Text>
-        {(kind === 'fixed' || (kind === 'due' && cur.some((l) => l.recurringId !== null))) && onManageFixed && (
+        {kind === 'due' && cur.some((l) => l.recurringId !== null) && onManageFixed && (
           <Pressable onPress={onManageFixed} hitSlop={8} style={styles.manage}>
             <Text style={[styles.manageText, { color: theme.orange }]}>Spese fisse: cambia data o frequenza, ferma ›</Text>
           </Pressable>
@@ -122,22 +121,33 @@ export function DetailSheet({ kind, month, prevMonth, lines, prevLines, theme, o
         <Text style={[styles.hint, { color: theme.faint }]}>
           Togli la spunta a una voce per non contarla: resta nella nota, ma esce dai totali e dal saldo.
         </Text>
-        <ScrollView contentContainerStyle={styles.content}>
+        <ScrollView style={styles.list} contentContainerStyle={styles.content}>
           {section(month, cur, curTotal)}
           {section(prevMonth, prev, prevTotal)}
         </ScrollView>
-      </SafeAreaView>
+        <View style={styles.buttons}>
+          <Pressable onPress={onClose} hitSlop={10} style={[styles.btn, { backgroundColor: theme.orange }]}>
+            <Text style={styles.btnText}>Fine</Text>
+          </Pressable>
+        </View>
+      </View>
+      </View>
     </Modal>
   );
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1 },
-  bar: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: 20, paddingTop: 18 },
-  title: { fontSize: 28, fontWeight: '700' },
-  close: { fontSize: 17, fontWeight: '600' },
+  screen: { flex: 1, justifyContent: 'flex-end' },
+  backdrop: { ...StyleSheet.absoluteFill, backgroundColor: 'rgba(0,0,0,0.4)' },
+  card: { borderTopLeftRadius: 20, borderTopRightRadius: 20, paddingTop: 22, paddingBottom: 34, maxHeight: '88%' },
+  bar: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 20 },
+  title: { fontSize: 22, fontWeight: '700' },
+  list: { flexGrow: 0 },
+  buttons: { flexDirection: 'row', justifyContent: 'flex-end', paddingHorizontal: 20, marginTop: 12 },
+  btn: { paddingHorizontal: 18, paddingVertical: 11, borderRadius: 12 },
+  btnText: { fontSize: 17, fontWeight: '600', color: '#fff' },
   compare: { fontSize: 14, paddingHorizontal: 20, marginTop: 4, marginBottom: 8, fontVariant: ['tabular-nums'] },
-  content: { paddingBottom: 40 },
+  content: { paddingBottom: 8 },
   section: { marginTop: 18 },
   sectionHead: { flexDirection: 'row', justifyContent: 'space-between', paddingHorizontal: 20, marginBottom: 6 },
   sectionTitle: { fontSize: 20, fontWeight: '600' },
