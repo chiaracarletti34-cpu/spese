@@ -490,15 +490,16 @@ export default function NoteScreen() {
     else setDayPick({ mode: 'bell', id: l.id, y });
   };
   /** ↻ (nella riga o nella barra): prima il giorno nel calendario, poi "Ogni quanto?". */
+  // ↻: subito "Ogni quanto?" (il giorno è quello della riga: si cambia toccando la data)
   const startRepeat = (line: Line | null, text: string, y: number) => {
     if (!line) {
-      setDayPick({ mode: 'repeat', id: null, y });
+      toolRepeat(y, true);
       return;
     }
     endEdit(line, text);
     const l = getLine(line.id);
     if (!l) return; // il testo diceva già "ogni mese": è diventata fissa da sola
-    setDayPick({ mode: 'repeat', id: l.id, y, start: l.date });
+    setRowMenu({ y, ...buildRepeatMenu(l) });
   };
   const pickDay = (iso: string) => {
     const pick = dayPick;
