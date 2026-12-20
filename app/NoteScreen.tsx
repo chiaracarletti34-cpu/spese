@@ -1012,6 +1012,7 @@ export default function NoteScreen() {
                 }}
                 onBellPress={(l, y) => setRowMenu({ y, ...buildAlertMenu(l) })}
                 hasAlert={(alertsOf(item)?.alerts ?? defaultAlerts(reminderCfg)).length > 0}
+                customAlert={alertsOf(item) !== null}
                 onInputFocus={(api) => (activeInput.current = api)}
                 line={item}
                 today={today}

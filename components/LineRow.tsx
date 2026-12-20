@@ -49,8 +49,10 @@ interface Props {
   onSwipeRight?: () => void;
   /** Tocco sul pallino (righe non previste): spunta / togli spunta. */
   onCheckTap?: () => void;
-  /** Campanella visibile solo se per questa riga arriverà davvero un avviso. */
+  /** Per questa riga arriverà davvero un avviso (con "Nessuno" no). */
   hasAlert?: boolean;
+  /** Avviso scelto a mano per questa riga (non quello automatico): campanella colorata. */
+  customAlert?: boolean;
 }
 
 /** Testo con cui si apre la modifica dell'importo: "12,50", stima "~50", range "50-60". */
@@ -252,10 +254,15 @@ export function LineRow(props: Props) {
               <Text style={[styles.fixed, { color: theme.accent }]}>↻</Text>
             </Pressable>
           )}
-          {props.hasAlert && (planned || (fixed && line.status === 'planned')) && line.kind !== 'balance' && (
-            // Campanella: tocco = menu dell'avviso, come su Calendario
+          {(planned || (fixed && line.status === 'planned')) && line.kind !== 'balance' && (
+            // Campanella su ogni prevista e fissa: tocco = menu dell'avviso, come su Calendario.
+            // Grigia = automatico; colorata = scelto a mano; chiara = nessun avviso.
             <Pressable onPress={(e) => props.onBellPress?.(line, e.nativeEvent.pageY)} hitSlop={10} disabled={props.selecting || !props.onBellPress}>
-              <Bell color={fixed ? theme.accent : theme.orange} />
+              <Bell
+                color={
+                  !props.hasAlert ? theme.faint : props.customAlert ? (fixed ? theme.accent : theme.orange) : theme.secondary
+                }
+              />
             </Pressable>
           )}
           {showDate && dateDraft === null && (
