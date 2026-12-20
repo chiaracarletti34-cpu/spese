@@ -16,8 +16,10 @@ import { AccountSheet } from '../components/AccountSheet';
 import { NotificationsSheet } from '../components/NotificationsSheet';
 import { AlertMenu, type MenuItem } from '../components/AlertMenu';
 import { DayPicker } from '../components/DayPicker';
+import { CustomAlertSheet } from '../components/CustomAlertSheet';
+import { CustomRepeatSheet } from '../components/CustomRepeatSheet';
 import { RichInput, type RichApi } from '../components/RichInput';
-import { ALERT_OPTIONS, alertLabel, defaultAlerts, parseLineAlerts, type LineAlerts } from '../lib/alerts';
+import { ALERT_OPTIONS, alertLabel, defaultAlerts, parseLineAlerts, startOf, type LineAlerts } from '../lib/alerts';
 import { getReminderConfig, setReminderConfig } from '../lib/settings';
 import { GroupHeader } from '../components/GroupHeader';
 import { FixedSheet } from '../components/FixedSheet';
@@ -271,25 +273,10 @@ export default function NoteScreen() {
     REPEAT_OPTIONS.find((o) => o.unit === unit && o.every === every)?.label
     ?? (unit === 'week' ? `Ogni ${every} settimane` : `Ogni ${every} mesi`);
 
-  /** "Personalizza…": chiedo ogni quanto (es. 4 = ogni 4 mesi, 3s = ogni 3 settimane). */
-  const askCustomRepeat = (done: (unit: Unit, every: number) => void) => {
-    const apply = (txt?: string) => {
-      const m = /^\s*(\d{1,2})\s*(s|sett|settimane?|m|mesi?)?\s*$/i.exec(txt ?? '');
-      if (!m) return showToast({ message: 'Scrivi un numero: 4 = ogni 4 mesi, 3s = ogni 3 settimane' });
-      const n = Number(m[1]);
-      const unit: Unit = m[2] && m[2].toLowerCase().startsWith('s') ? 'week' : 'month';
-      if (n < 1 || (unit === 'month' && n > 24) || (unit === 'week' && n > 12)) {
-        return showToast({ message: unit === 'week' ? 'Da 1 a 12 settimane' : 'Da 1 a 24 mesi' });
-      }
-      done(unit, n);
-    };
-    if (Platform.OS === 'ios') {
-      Alert.prompt('Ogni quanto si ripete?', 'Scrivi un numero di mesi (es. 4).\nPer le settimane aggiungi «s» (es. 3s).', [
-        { text: 'Annulla', style: 'cancel' },
-        { text: 'OK', onPress: apply },
-      ], 'plain-text', '', 'default');
-    } else showToast({ message: 'Scrivi nella riga, ad esempio "ogni 4 mesi"' });
-  };
+  /** "Personalizza…": "Ogni [N] [settimane | mesi]" con le rotelle, senza scrivere. */
+  const [customRepeat, setCustomRepeat] = useState<{ start: { unit: Unit; every: number }; done: (unit: Unit, every: number) => void } | null>(null);
+  const askCustomRepeat = (done: (unit: Unit, every: number) => void, start: { unit: Unit; every: number } = { unit: 'month', every: 2 }) =>
+    setCustomRepeat({ start, done });
 
   /** Da dove riparte una fissa cambiata dalla lista: la sua prossima riga, o oggi. */
   const nextDateOf = (r: RecurringRule) => nextDateOfRule(r.id, todayIso()) ?? todayIso();
@@ -322,7 +309,7 @@ export default function NoteScreen() {
       items.push({
         label: isStandardRepeat(rule.unit, rule.every) ? 'Personalizza…' : `Personalizza… (${repeatName(rule.unit, rule.every).toLowerCase()})`,
         checked: !isStandardRepeat(rule.unit, rule.every),
-        onPress: () => askCustomRepeat((u, n) => applySchedule(rule, u, n, line.date)),
+        onPress: () => askCustomRepeat((u, n) => applySchedule(rule, u, n, line.date), { unit: rule.unit ?? 'month', every: rule.every }),
       });
       items.push({
         label: 'Ferma dai prossimi mesi',
@@ -645,6 +632,27 @@ export default function NoteScreen() {
   const [rowMenu, setRowMenu] = useState<{ y: number; title: string; items: MenuItem[] } | null>(null);
   const alertsOf = (l: Line) =>
     parseLineAlerts(l.recurringId !== null ? getRuleReminder(l.recurringId) : l.reminder, reminderCfg.hour);
+  // ---- "Personalizza…" della campanella: giorno e ora scelti con calendario e rotella ----
+  const [customAlert, setCustomAlert] = useState<{ line: Line; time: string | null; start: { date: string; time: string } } | null>(null);
+  const hm = (d: Date) => `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  const isoOf = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  /** Momento dell'avviso: inizio della spesa meno i minuti scelti. */
+  const alertMoment = (date: string, time: string | null, minutes: number) =>
+    new Date(startOf(date, time, reminderCfg.hour).getTime() - minutes * 60000);
+  const customAlertText = (date: string, time: string | null, minutes: number) => {
+    const at = alertMoment(date, time, minutes);
+    return `${formatShortDate(isoOf(at))} alle ${hm(at)}`;
+  };
+  const saveCustomAlert = (date: string, t: string) => {
+    if (!customAlert) return;
+    const { line, time } = customAlert;
+    setCustomAlert(null);
+    const [y, mo, d] = date.split('-').map(Number);
+    const [h, mi] = t.split(':').map(Number);
+    const at = new Date(y, mo - 1, d, h, mi, 0);
+    const minutes = Math.round((startOf(line.date, time, reminderCfg.hour).getTime() - at.getTime()) / 60000);
+    saveAlerts(line, { time, alerts: [minutes], v: 2 }, `Avviso: ${formatShortDate(date)} alle ${t}`);
+  };
   /** Testo dell'avviso di una spesa nella pagina Notifiche. */
   const alertLabelFor = (l: Line) => {
     const cur = alertsOf(l);
@@ -653,6 +661,7 @@ export default function NoteScreen() {
     const t = time ? ` · ${time}` : '';
     if (chosen === null) return { text: `Automatico${t}`, custom: false };
     if (chosen.length === 0) return { text: `Nessuno${t}`, custom: true };
+    if (!ALERT_OPTIONS.includes(chosen[0])) return { text: customAlertText(l.date, time, chosen[0]), custom: true };
     return { text: `${alertLabel(chosen[0])}${t}`, custom: true };
   };
   /** Menu dell'avviso di una spesa (come in Calendario), aperto dalla pagina Notifiche. */
@@ -661,24 +670,27 @@ export default function NoteScreen() {
     const time = cur?.time ?? null;
     const chosen = cur?.alerts ?? null;
     const auto = defaultAlerts(reminderCfg);
+    // Senza scelta (null) vale l'avviso generale: lo mostro spuntato fra le scelte fisse.
+    const eff = chosen ?? auto;
+    const custom = eff.length === 1 && !ALERT_OPTIONS.includes(eff[0]) ? eff[0] : null;
     const items: MenuItem[] = [
-      {
-        label: 'Automatico',
-        checked: chosen === null,
-        onPress: () => saveAlerts(l, { time, alerts: null }, 'Avviso automatico'),
-      },
-      { label: 'Nessuno', checked: chosen?.length === 0, onPress: () => saveAlerts(l, { time, alerts: [] }, 'Nessun avviso') },
+      { label: 'Nessuno', checked: eff.length === 0, onPress: () => saveAlerts(l, { time, alerts: [] }, 'Nessun avviso') },
       ...ALERT_OPTIONS.map((m) => ({
         label: alertLabel(m),
-        checked: chosen?.length === 1 && chosen[0] === m,
+        checked: eff.length === 1 && eff[0] === m,
         onPress: () => saveAlerts(l, { time, alerts: [m], v: 2 }, `Avviso: ${alertLabel(m)}`),
       })),
-      { label: time ? `Ora ${time} · cambia` : 'Aggiungi un\'ora…', separatorBefore: true, faint: true, onPress: () => askTime(l, cur) },
+      {
+        label: custom !== null ? `Personalizza… (${customAlertText(l.date, time, custom)})` : 'Personalizza…',
+        checked: custom !== null,
+        separatorBefore: true,
+        onPress: () => {
+          const at = alertMoment(l.date, time, custom ?? eff[0] ?? 0);
+          setCustomAlert({ line: l, time, start: { date: isoOf(at), time: hm(at) } });
+        },
+      },
     ];
-    const autoTxt = auto.length ? alertLabel(auto[0]).toLowerCase() : 'nessuno';
-    // In cima: a che ora conta la spesa e cosa vuol dire "Automatico" (si imposta dalla campanella in alto)
-    const at = time ?? `${String(reminderCfg.hour).padStart(2, '0')}:00`;
-    return { title: `Ore ${at} · Automatico = ${autoTxt}${l.recurringId !== null ? '\nFissa: vale per tutti i mesi' : ''}`, items };
+    return { title: l.recurringId !== null ? 'Avviso · fissa: vale per tutti i mesi' : 'Avviso', items };
   };
 
 
@@ -1270,7 +1282,28 @@ export default function NoteScreen() {
           reload();
         }}
         onSchedule={(r, unit, every) => applySchedule(r, unit, every, nextDateOf(r))}
-        onCustom={(r) => askCustomRepeat((u, n) => applySchedule(r, u, n, nextDateOf(r)))}
+        onCustom={(r) => {
+          // chiudo l'elenco, poi apro le rotelle (due finestre insieme sull'iPhone non si aprono)
+          setFixedOpen(false);
+          setTimeout(() => askCustomRepeat((u, n) => applySchedule(r, u, n, nextDateOf(r)), { unit: r.unit ?? 'month', every: r.every }), 400);
+        }}
+      />
+      <CustomRepeatSheet
+        start={customRepeat?.start ?? null}
+        theme={theme}
+        onClose={() => setCustomRepeat(null)}
+        onSave={(u, n) => {
+          const done = customRepeat?.done;
+          setCustomRepeat(null);
+          done?.(u, n);
+        }}
+      />
+      <CustomAlertSheet
+        start={customAlert?.start ?? null}
+        today={todayIso()}
+        theme={theme}
+        onClose={() => setCustomAlert(null)}
+        onSave={saveCustomAlert}
       />
       <DayPicker
         key={dayPick ? `dp${dayPick.mode}${dayPick.id}` : 'dp'}

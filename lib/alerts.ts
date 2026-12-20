@@ -62,6 +62,7 @@ export function alertPrefix(at: Date, date: string, time: string | null, hour = 
   );
   const mins = Math.round((start.getTime() - at.getTime()) / 60000);
   const t = time ? ` alle ${time}` : '';
+  if (mins < 0) return 'Promemoria'; // avviso personalizzato dopo l'inizio della spesa
   if (mins >= 0 && mins < 60 && time) return mins === 0 ? 'Adesso' : `Tra ${mins} minuti`;
   if (dayDiff === 0 && time && mins === 60) return 'Tra 1 ora';
   if (dayDiff === 0) return `Oggi${t}`;
