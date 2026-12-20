@@ -1,6 +1,7 @@
 // Calendario come quello di Apple: anni con i 12 mesi in miniatura → tocco su un mese → mese giorno per giorno.
 // Da ogni anno: "Bilancio di fine anno".
 import { useEffect, useMemo, useState } from 'react';
+import { useSwipeMonth } from '../lib/useSwipeMonth';
 import { FlatList, Modal, Pressable, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { hasBalance, listMonth, listMovements, projectedFixed, type CalendarItem, type MonthSummary, type RecurringRule } from '../db';
@@ -131,6 +132,14 @@ export function CalendarSheet({ visible, selected, current, summaries, rules, pl
 
   const startIndex = Math.max(0, years.indexOf(focusYear));
 
+  // Scorro verso sinistra = mese (o anno) dopo, verso destra = prima: su tutta la vista, non solo sui giorni.
+  const step = (d: 1 | -1) => {
+    if (balanceView !== null) setBalanceView(shiftMonth(balanceView, d));
+    else if (yearView !== null) setYearView(yearView + d);
+    else if (dayView !== null) setDayView(shiftMonth(dayView, d));
+  };
+  const swipe = useSwipeMonth(() => step(-1), () => step(1));
+
   let body;
   if (balanceView !== null) {
     const b = fullBalance(balanceView);
@@ -214,7 +223,7 @@ export function CalendarSheet({ visible, selected, current, summaries, rules, pl
             <Text style={[styles.barBtn, styles.bold, { color: theme.orange }]}>Fine</Text>
           </Pressable>
         </View>
-        {body}
+        <View style={styles.flex} {...swipe}>{body}</View>
       </SafeAreaView>
     </Modal>
   );
@@ -224,6 +233,7 @@ export function CalendarSheet({ visible, selected, current, summaries, rules, pl
 export { ymOf as calendarYm };
 
 const styles = StyleSheet.create({
+  flex: { flex: 1 },
   screen: { flex: 1 },
   bar: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: 16, paddingVertical: 12 },
   todayBtn: { borderRadius: 14, paddingHorizontal: 12, paddingVertical: 5 },
