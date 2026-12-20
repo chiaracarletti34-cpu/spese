@@ -9,7 +9,7 @@ import { MiniMonth } from './MiniMonth';
 const pad = (n: number) => String(n).padStart(2, '0');
 /** "Ogni 4 mesi", "Ogni 3 settimane"… per una frequenza fuori dalle scelte fisse. */
 const customLabel = (unit: Unit, every: number) =>
-  unit === 'week' ? `Ogni ${every} settimane` : every % 12 === 0 ? `Ogni ${every / 12} anni` : `Ogni ${every} mesi`;
+  unit === 'day' ? `Ogni ${every} giorni` : unit === 'week' ? `Ogni ${every} settimane` : every % 12 === 0 ? `Ogni ${every / 12} anni` : `Ogni ${every} mesi`;
 
 interface Props {
   title?: string;

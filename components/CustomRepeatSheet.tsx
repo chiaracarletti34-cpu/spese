@@ -1,4 +1,4 @@
-// "Personalizza…" del ↻: "Ogni [N] [settimane | mesi]" con le rotelle, come la ripetizione personalizzata di Calendario.
+// "Personalizza…" del ↻: "Ogni [N] [giorni | settimane | mesi]" con le rotelle, come la ripetizione personalizzata di Calendario.
 import { Picker } from '@react-native-picker/picker';
 import { useEffect, useState } from 'react';
 import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
@@ -13,7 +13,7 @@ interface Props {
   onClose: () => void;
 }
 
-const MAX: Record<Unit, number> = { week: 12, month: 24 };
+const MAX: Record<Unit, number> = { day: 60, week: 12, month: 24 };
 
 export function CustomRepeatSheet({ start, theme, onSave, onClose }: Props) {
   const [unit, setUnit] = useState<Unit>('month');
@@ -48,6 +48,7 @@ export function CustomRepeatSheet({ start, theme, onSave, onClose }: Props) {
               style={styles.unit}
               itemStyle={item}
             >
+              <Picker.Item label={every === 1 ? 'giorno' : 'giorni'} value="day" />
               <Picker.Item label={every === 1 ? 'settimana' : 'settimane'} value="week" />
               <Picker.Item label={every === 1 ? 'mese' : 'mesi'} value="month" />
             </Picker>

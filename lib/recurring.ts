@@ -55,7 +55,9 @@ export const monthsDue = (startYm: string, upTo: string, every: number) =>
 const MONTHS = ['gennaio', 'febbraio', 'marzo', 'aprile', 'maggio', 'giugno', 'luglio', 'agosto', 'settembre', 'ottobre', 'novembre', 'dicembre'];
 
 /** Frequenze che si possono scegliere. */
-export type Unit = 'month' | 'week';
+export type Unit = 'month' | 'week' | 'day';
+/** Settimane e giorni contano dalla data di partenza; i mesi dal giorno del mese. */
+export const byDate = (unit?: Unit | null) => unit === 'week' || unit === 'day';
 
 /** Settimanali (ogni settimana / ogni 2 settimane): si ripetono dal giorno di partenza ogni 7·every giorni. */
 export const WEEKLY: { every: number; label: string }[] = [
@@ -79,10 +81,15 @@ const WEEKDAYS = ['domenica', 'lunedì', 'martedì', 'mercoledì', 'giovedì', '
 
 /** Date (YYYY-MM-DD) di una fissa settimanale da startDate, ogni 7·every giorni, fino alla fine del mese upToYm. */
 export function weeklyDates(startDate: string, every: number, upToYm: string): string[] {
+  return stepDates(startDate, 7 * Math.max(1, every), upToYm);
+}
+
+/** Date (YYYY-MM-DD) da startDate ogni "step" giorni, fino alla fine del mese upToYm. */
+export function stepDates(startDate: string, step: number, upToYm: string): string[] {
   const [y, m, d] = startDate.split('-').map(Number);
   const out: string[] = [];
-  const step = 7 * Math.max(1, every);
-  for (let k = 0; k < 600; k++) {
+  step = Math.max(1, step);
+  for (let k = 0; k < 4000; k++) {
     const dt = new Date(y, m - 1, d + k * step);
     const iso = `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
     if (iso.slice(0, 7) > upToYm) break;
@@ -97,10 +104,12 @@ export function ruleOccurrences(
   upToYm: string,
 ): { key: string; date: string }[] {
   if (r.unit === 'week' && r.startDate) return weeklyDates(r.startDate, r.every, upToYm).map((d) => ({ key: d, date: d }));
+  if (r.unit === 'day' && r.startDate) return stepDates(r.startDate, r.every, upToYm).map((d) => ({ key: d, date: d }));
   return monthsDue(r.startYm, upToYm, r.every).map((ym) => ({ key: ym, date: instanceDate(ym, r.day) }));
 }
 
 export function ruleLabel(day: number, every = 1, startYm?: string, unit: Unit = 'month', startDate?: string | null): string {
+  if (unit === 'day') return every === 1 ? 'ogni giorno' : `ogni ${every} giorni`;
   if (unit === 'week') {
     const wd = startDate ? WEEKDAYS[new Date(Number(startDate.slice(0, 4)), Number(startDate.slice(5, 7)) - 1, Number(startDate.slice(8, 10))).getDay()] : '';
     return `${every === 1 ? 'ogni settimana' : `ogni ${every} settimane`}${wd ? `, di ${wd}` : ''}`;
@@ -133,7 +142,9 @@ export const labelOf = (r: { day: number; every: number; startYm: string; unit?:
 
 /** Costo medio al mese di una fissa (settimanale: 52 volte l'anno / every). */
 export const perMonthOf = (r: { amountCents: number; every: number; unit?: Unit }) =>
-  r.unit === 'week' ? (r.amountCents * 52) / 12 / Math.max(1, r.every) : r.amountCents / Math.max(1, r.every);
+  r.unit === 'week' ? (r.amountCents * 52) / 12 / Math.max(1, r.every)
+    : r.unit === 'day' ? (r.amountCents * 365) / 12 / Math.max(1, r.every)
+    : r.amountCents / Math.max(1, r.every);
 
 /** È tra le opzioni fisse del menu? (altrimenti è "Personalizza") */
 export const isStandardRepeat = (unit: Unit, every: number) => REPEAT_OPTIONS.some((o) => o.unit === unit && o.every === every);

@@ -28,7 +28,7 @@ export interface ParsedLine {
   /** Ogni quanti mesi si ripete (1 = ogni mese, 12 = ogni anno). */
   every: number;
   /** Unità della ripetizione: mesi (di base) o settimane. */
-  unit?: 'month' | 'week';
+  unit?: 'month' | 'week' | 'day';
   /** Ora scritta ("alle 15", "alle 9:30", "15:30"): per gli avvisi. null = tutto il giorno. */
   time?: string | null;
   /** "s.d." / "senza data": data da definire (per le fisse: nessun giorno, niente notifiche). */

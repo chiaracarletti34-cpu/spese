@@ -3,7 +3,7 @@ import * as SQLite from 'expo-sqlite';
 import type { ParsedLine } from '../lib/parser';
 import { monthBounds } from '../lib/dates';
 import type { Movement } from '../lib/balance';
-import { instanceDate, instanceRaw, ruleOccurrences, ymOf, type Unit } from '../lib/recurring';
+import { byDate, instanceDate, instanceRaw, ruleOccurrences, ymOf, type Unit } from '../lib/recurring';
 import type { MonthRef } from '../lib/parser';
 
 /** "planned" = spesa prevista non ancora segnata come fatta; "done" = fatta (o nota). */
@@ -396,7 +396,7 @@ const toRule = (r: RuleRow): RecurringRule => ({
   day: r.day,
   startYm: r.start_ym,
   every: r.every ?? 1,
-  unit: r.unit === 'week' ? 'week' : 'month',
+  unit: r.unit === 'week' || r.unit === 'day' ? r.unit : 'month',
   startDate: r.start_date ?? null,
 });
 
@@ -412,7 +412,7 @@ export function createRecurring(p: ParsedLine, dayOverride?: number): number {
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     p.raw.trim(), p.kind, p.description, p.amountCents ?? 0, p.isEstimate ? 1 : 0,
     p.rangeCents?.[0] ?? null, p.rangeCents?.[1] ?? null, p.tag, dayOverride ?? Number(p.date.slice(8, 10)), ymOf(p.date),
-    p.every, new Date().toISOString(), p.unit === 'week' ? 'week' : 'month', p.date,
+    p.every, new Date().toISOString(), byDate(p.unit) ? p.unit : 'month', p.date,
   );
   return res.lastInsertRowId;
 }
@@ -667,13 +667,13 @@ export function setRuleSchedule(ruleId: number, unit: Unit, every: number, ancho
     for (const l of gone) db.runSync('DELETE FROM lines WHERE id = ?', l.id);
     db.runSync('DELETE FROM recurring_log WHERE recurring_id = ?', ruleId);
     db.runSync(
-      'UPDATE recurring SET unit = ?, every = ?, start_ym = ?, start_date = ?, day = CASE WHEN ? = \'week\' THEN day ELSE ? END WHERE id = ?',
+      'UPDATE recurring SET unit = ?, every = ?, start_ym = ?, start_date = ?, day = CASE WHEN ? <> \'month\' THEN day ELSE ? END WHERE id = ?',
       unit, every, ymOf(anchor), anchor, unit, Number(anchor.slice(8, 10)), ruleId,
     );
     // le righe rimaste (già pagate o di oggi) contano come già create: sia il mese sia il giorno
     // (mensile: il mese conta come fatto se la riga rimasta non è prima della data scelta in quello stesso mese)
     for (const r of db.getAllSync<{ date: string }>('SELECT date FROM lines WHERE recurring_id = ?', ruleId)) {
-      if (unit === 'week') db.runSync('INSERT INTO recurring_log (recurring_id, ym) VALUES (?, ?)', ruleId, r.date);
+      if (byDate(unit)) db.runSync('INSERT INTO recurring_log (recurring_id, ym) VALUES (?, ?)', ruleId, r.date);
       else if (!(r.date.slice(0, 7) === anchor.slice(0, 7) && r.date < anchor)) {
         db.runSync('INSERT INTO recurring_log (recurring_id, ym) VALUES (?, ?)', ruleId, r.date.slice(0, 7));
       }

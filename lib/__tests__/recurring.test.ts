@@ -56,3 +56,22 @@ describe('fisse senza data (s.d.)', () => {
   });
   test('senza "s.d." → noDate false', () => expect(parseLine('affitto 400 il 5 ogni mese').noDate).toBe(false));
 });
+
+describe('ogni N giorni', () => {
+  const { ruleOccurrences: occ, ruleLabel: label, perMonthOf: perMonth } = require('../recurring');
+  test('date ogni 10 giorni dalla partenza', () => {
+    expect(occ({ unit: 'day', startYm: '2026-12', startDate: '2026-12-20', every: 10, day: 20 }, '2027-01').map((o: { date: string }) => o.date))
+      .toEqual(['2026-12-20', '2026-12-30', '2027-01-09', '2027-01-19', '2027-01-29']);
+  });
+  test('ogni giorno arriva fino a fine mese', () => {
+    const d = occ({ unit: 'day', startYm: '2026-12', startDate: '2026-12-28', every: 1, day: 28 }, '2026-12');
+    expect(d.map((o: { date: string }) => o.date)).toEqual(['2026-12-28', '2026-12-29', '2026-12-30', '2026-12-31']);
+  });
+  test('etichette', () => {
+    expect(label(20, 1, '2026-12', 'day', '2026-12-20')).toBe('ogni giorno');
+    expect(label(20, 10, '2026-12', 'day', '2026-12-20')).toBe('ogni 10 giorni');
+  });
+  test('costo al mese', () => {
+    expect(perMonth({ amountCents: 1200, every: 1, unit: 'day' })).toBe(36500);
+  });
+});

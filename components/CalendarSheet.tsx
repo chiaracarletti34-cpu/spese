@@ -63,8 +63,8 @@ export function CalendarSheet({ visible, selected, current, summaries, rules, pl
       if (r.kind === 'note' || r.amountCents === null) continue;
       for (const o of ruleOccurrences(r, ym)) {
         if (o.date.slice(0, 7) !== ym) continue;
-        const d = r.unit === 'week' ? Number(o.date.slice(8, 10)) : r.day;
-        out.push({ day: d, description: r.description || 'spesa', amountCents: r.amountCents, isEstimate: r.isEstimate, fixed: true, noDate: r.unit !== 'week' && r.day === 0 });
+        const d = r.unit !== 'month' ? Number(o.date.slice(8, 10)) : r.day;
+        out.push({ day: d, description: r.description || 'spesa', amountCents: r.amountCents, isEstimate: r.isEstimate, fixed: true, noDate: r.unit === 'month' && r.day === 0 });
       }
     }
     for (const p of planned) {
@@ -81,7 +81,7 @@ export function CalendarSheet({ visible, selected, current, summaries, rules, pl
       if (r.kind === 'note' || r.amountCents === null) continue;
       for (const o of ruleOccurrences(r, lastYm)) {
         const ym = o.date.slice(0, 7);
-        const d = r.unit !== 'week' && r.day === 0 ? 1 : Number(o.date.slice(8, 10));
+        const d = r.unit === 'month' && r.day === 0 ? 1 : Number(o.date.slice(8, 10));
         map.set(`${ym}-${String(d).padStart(2, '0')}`, 'fixed');
       }
     }

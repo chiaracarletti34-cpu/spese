@@ -271,7 +271,7 @@ export default function NoteScreen() {
   /** Etichetta corta di una ripetizione: "Ogni 4 mesi", "Ogni 3 settimane". */
   const repeatName = (unit: Unit, every: number) =>
     REPEAT_OPTIONS.find((o) => o.unit === unit && o.every === every)?.label
-    ?? (unit === 'week' ? `Ogni ${every} settimane` : `Ogni ${every} mesi`);
+    ?? (unit === 'day' ? (every === 1 ? 'Ogni giorno' : `Ogni ${every} giorni`) : unit === 'week' ? `Ogni ${every} settimane` : `Ogni ${every} mesi`);
 
   /** "Personalizza…": "Ogni [N] [settimane | mesi]" con le rotelle, senza scrivere. */
   const [customRepeat, setCustomRepeat] = useState<{ start: { unit: Unit; every: number }; done: (unit: Unit, every: number) => void } | null>(null);
@@ -596,7 +596,7 @@ export default function NoteScreen() {
           label: 'Personalizza…',
           onPress: () => askCustomRepeat((u, n) => {
             // il parser capisce "ogni N mesi" fino a 12 e "ogni 2 settimane": oltre, lo imposto dopo dal menu della riga
-            const w = u === 'week' ? (n === 1 ? 'ogni settimana' : n === 2 ? 'ogni 2 settimane' : null) : n === 1 ? 'ogni mese' : n <= 12 ? `ogni ${n} mesi` : null;
+            const w = u === 'day' ? null : u === 'week' ? (n === 1 ? 'ogni settimana' : n === 2 ? 'ogni 2 settimane' : null) : n === 1 ? 'ogni mese' : n <= 12 ? `ogni ${n} mesi` : null;
             if (!w) return showToast({ message: 'Salva la riga, poi tocca ↻ per sceglierlo' });
             setDraft((d) => `${d.replace(/\s+$/, '')} ${w}`.trim());
           }),
