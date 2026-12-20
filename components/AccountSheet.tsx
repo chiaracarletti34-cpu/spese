@@ -197,7 +197,7 @@ export function AccountSheet(p: Props) {
     <Modal visible={visible} transparent animationType="fade" onRequestClose={p.onClose}>
       <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
         <Pressable style={styles.backdrop} onPress={p.onClose} />
-        <View style={[styles.card, { backgroundColor: theme.bg }]}>{editing ? form : view}</View>
+        <View style={[styles.card, { backgroundColor: theme.card }]}>{editing ? form : view}</View>
       </KeyboardAvoidingView>
     </Modal>
   );
