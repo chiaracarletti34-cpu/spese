@@ -105,8 +105,15 @@ export function AccountSheet(p: Props) {
           const on = m.inForecast !== false;
           const income = m.amountCents < 0;
           return (
-            // Tocco su una voce: non la conto (barrata) / la riconto
+            // Pallino pieno = la conto; tocco (sul pallino o sulla voce) = non la conto (vuoto, barrata) / la riconto
             <Pressable key={m.id} onPress={() => p.onToggle(m.id)} style={styles.line}>
+              <View
+                style={[
+                  styles.dot,
+                  { borderColor: on ? (income ? theme.green : theme.orange) : theme.faint },
+                  on && { backgroundColor: income ? theme.green : theme.orange },
+                ]}
+              />
               <Text style={[styles.mDesc, { color: on ? theme.text : theme.faint }, !on && styles.strike]} numberOfLines={1}>
                 {m.description || (income ? 'entrata' : 'spesa')}
                 <Text style={{ color: theme.faint }}>  {dm(m.date)}</Text>
@@ -212,6 +219,7 @@ const styles = StyleSheet.create({
   check: { width: 22, height: 22, borderRadius: 11, borderWidth: 1.5, alignItems: 'center', justifyContent: 'center' },
   checkMark: { color: '#fff', fontSize: 13, fontWeight: '800' },
   mDesc: { flex: 1, fontSize: 16 },
+  dot: { width: 20, height: 20, borderRadius: 10, borderWidth: 1.5 },
   mAmount: { fontSize: 16, fontWeight: '600', fontVariant: ['tabular-nums'] },
   strike: { textDecorationLine: 'line-through' },
   empty: { fontSize: 14, marginTop: 14 },
