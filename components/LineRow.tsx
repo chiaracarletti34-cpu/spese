@@ -42,6 +42,8 @@ interface Props {
   onOpenRepeat: (text: string, pageY: number) => void;
   /** Tocco sulla data di una fissa: pannellino della fissa (cosa, quanto, giorno, ogni quanto). */
   onOpenFixed?: () => void;
+  /** Tocco sulla data: apre il calendario. */
+  onOpenDate?: () => void;
   /** Campanella accanto alla riga in modifica: avviso di questa spesa (testo attuale). */
   onOpenBell?: (text: string, pageY: number) => void;
   /** Barra sopra la tastiera (grassetto, corsivo…) collegata al testo in modifica. */
@@ -274,9 +276,9 @@ export function LineRow(props: Props) {
             </Pressable>
           )}
           {showDate && dateDraft === null && (
-            // Tocco sulla data = la cambio scrivendola (anche sulle fisse: giorno e ricorrenza si scelgono dal ↻)
+            // Tocco sulla data = calendario per cambiarla (sotto si può anche scriverla); vale solo per questa riga
             <Pressable
-              onPress={() => setDateDraft(formatShortDate(line.date))}
+              onPress={() => (props.onOpenDate ? props.onOpenDate() : setDateDraft(formatShortDate(line.date)))}
               hitSlop={8}
               disabled={props.selecting}
             >

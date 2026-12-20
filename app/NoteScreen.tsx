@@ -481,7 +481,7 @@ export default function NoteScreen() {
   };
   // Campanella nella riga in modifica: salvo il testo, poi avviso; senza data futura prima il giorno.
   // Mini calendario aperto: per l'avviso (bell) o per il ↻ (repeat); id null = riga nuova in fondo.
-  const [dayPick, setDayPick] = useState<{ mode: 'bell' | 'repeat' | 'saldo'; id: number | null; y: number; start?: string } | null>(null);
+  const [dayPick, setDayPick] = useState<{ mode: 'bell' | 'repeat' | 'saldo' | 'date'; id: number | null; y: number; start?: string } | null>(null);
   const bellFromRow = (line: Line, text: string, y: number) => {
     endEdit(line, text);
     const l = getLine(line.id);
@@ -520,6 +520,11 @@ export default function NoteScreen() {
       setDate(l.id, iso, 'done', `saldo ${formatNumber(l.amountCents ?? 0)}`);
       reload();
       later(() => setAccountOpen(true));
+      return;
+    }
+    if (pick.mode === 'date') {
+      // tocco sulla data: cambia solo questa riga (anche se è una fissa)
+      changeDate(l, dateText);
       return;
     }
     if (pick.mode === 'bell') {
@@ -1138,6 +1143,7 @@ export default function NoteScreen() {
                 onMarkDone={() => markDone(item)}
                 onAmountText={(text) => changeAmount(item, text)}
                 onDateText={(text) => changeDate(item, text)}
+                onOpenDate={() => setDayPick({ mode: 'date', id: item.id, y: 0, start: item.date })}
                 noDate={item.recurringId !== null && noDayRules.has(item.recurringId)}
                 selecting={selection !== null}
                 selected={selection?.has(item.id) ?? false}
@@ -1309,7 +1315,16 @@ export default function NoteScreen() {
         key={dayPick ? `dp${dayPick.mode}${dayPick.id}` : 'dp'}
         visible={dayPick !== null}
         title={dayPick?.mode === 'repeat' ? 'Che giorno?' : dayPick?.mode === 'saldo' ? 'Di che giorno è il saldo?' : undefined}
-        allowPast={dayPick?.mode === 'repeat' || dayPick?.mode === 'saldo'}
+        allowPast={dayPick?.mode === 'repeat' || dayPick?.mode === 'saldo' || dayPick?.mode === 'date'}
+        onTyped={
+          dayPick?.mode === 'date'
+            ? (text) => {
+                const l = dayPick.id !== null ? getLine(dayPick.id) : null;
+                setDayPick(null);
+                if (l) changeDate(l, text);
+              }
+            : undefined
+        }
         start={dayPick?.start}
         today={todayIso()}
         theme={theme}
