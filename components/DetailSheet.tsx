@@ -6,16 +6,17 @@ import { formatEuro, formatLineAmount, formatShortDate, monthName } from '../lib
 import type { MonthRef } from '../lib/parser';
 import type { Theme } from '../lib/theme';
 
-export type DetailKind = 'spent' | 'income' | 'planned' | 'fixed' | 'due';
+export type DetailKind = 'spent' | 'income' | 'planned' | 'fixed' | 'due' | 'total';
 
-const TITLES: Record<DetailKind, string> = { spent: 'Speso', income: 'Entrate', planned: 'Previste', fixed: 'Fisse', due: 'Da pagare' };
+const TITLES: Record<DetailKind, string> = { spent: 'Speso', income: 'Entrate', planned: 'Previste', fixed: 'Fisse', due: 'Da spendere', total: 'Totale' };
 
 /** Le stesse regole dei totali in alto. */
 export function matchesDetail(l: Line, kind: DetailKind): boolean {
   if (l.amountCents === null) return false;
   const fixed = l.recurringId !== null && l.kind === 'expense';
   if (kind === 'fixed') return fixed;
-  if (kind === 'spent') return l.kind === 'expense' && l.status === 'done' && !fixed; // le fisse hanno il loro totale
+  if (kind === 'spent') return l.kind === 'expense' && l.status === 'done'; // già pagate, fisse comprese
+  if (kind === 'total') return l.kind === 'expense'; // tutte le spese del mese
   if (kind === 'income') return l.kind === 'income'; // ricevute e in arrivo
   if (kind === 'due') return l.kind === 'expense' && l.status === 'planned'; // previste + fisse non ancora pagate
   return (l.kind === 'expense' || l.kind === 'income') && l.status === 'planned' && !fixed;
@@ -99,7 +100,7 @@ export function DetailSheet({ kind, month, prevMonth, lines, prevLines, theme, o
   );
 
   const prevName = monthName(prevMonth.m);
-  const label = kind === 'planned' ? 'Spese previste' : kind === 'fixed' ? 'Spese fisse' : kind === 'due' ? 'Da pagare' : TITLES[kind];
+  const label = kind === 'planned' ? 'Spese previste' : kind === 'fixed' ? 'Spese fisse' : kind === 'due' ? 'Da spendere' : TITLES[kind];
 
   return (
     <Modal visible animationType="slide" presentationStyle="pageSheet" onRequestClose={onClose}>
