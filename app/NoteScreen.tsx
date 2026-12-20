@@ -157,12 +157,31 @@ export default function NoteScreen() {
   }, [highlightId, items]);
 
   /** Se la riga è finita in un altro mese, lo dico (altrimenti sembra sparita). */
-  const notifyIfMoved = useCallback((date: string) => {
+  /** Riga finita in un altro mese: lo dico, con "Annulla" per rimetterla com'era (se mi sono sbagliata). */
+  const notifyIfMoved = useCallback((date: string, undo?: () => void) => {
     const m = monthOf(date);
     if (!sameMonth(m, month)) {
-      showToast({ message: `Salvata in ${monthName(m.m)}${m.y !== month.y ? ` ${m.y}` : ''}` });
+      showToast({
+        message: `Salvata in ${monthName(m.m)}${m.y !== month.y ? ` ${m.y}` : ''}`,
+        ...(undo
+          ? {
+              actionLabel: 'Annulla',
+              onAction: () => {
+                undo();
+                setToast(null);
+              },
+            }
+          : {}),
+      });
     }
   }, [month, showToast]);
+  /** Rimette una riga com'era prima di una modifica (testo, importo, data). */
+  const undoEdit = (before: Line) => () => {
+    updateLine(before.id, reparse(before, before.raw), before.status);
+    setDate(before.id, before.date, before.status, before.raw);
+    reload();
+    sync(before.id);
+  };
 
   const goMonth = useCallback((delta: number) => {
     setEditingId(null);
@@ -900,7 +919,7 @@ export default function NoteScreen() {
     }
     reload();
     sync(line.id);
-    notifyIfMoved(p.date);
+    notifyIfMoved(p.date, undoEdit(line));
   };
 
   /** Pallino: la prevista diventa fatta (con possibilità di annullare). */
@@ -943,7 +962,11 @@ export default function NoteScreen() {
     setDate(line.id, probe.date, status, raw);
     reload();
     sync(line.id);
-    notifyIfMoved(probe.date);
+    notifyIfMoved(probe.date, () => {
+      setDate(line.id, line.date, line.status, line.raw);
+      reload();
+      sync(line.id);
+    });
   };
 
   /**
