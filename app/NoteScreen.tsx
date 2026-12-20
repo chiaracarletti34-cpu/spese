@@ -307,7 +307,7 @@ export default function NoteScreen() {
           showToast({ message: 'Spesa fissa fermata' });
         },
       });
-      return { title: `Ripeti · ${labelOf(rule)}`, items };
+      return { title: `Ogni quanto? · ora ${labelOf(rule).toLowerCase()}`, items };
     }
     // riga normale → diventa fissa a partire dalla sua data
     const makeFixed = (unit: Unit, every: number) => {
@@ -325,7 +325,7 @@ export default function NoteScreen() {
     items.push({ label: 'Non si ripete', checked: true, onPress: () => {} });
     for (const o of REPEAT_OPTIONS) items.push({ label: o.label, onPress: () => makeFixed(o.unit, o.every) });
     items.push({ label: 'Personalizza…', onPress: () => askCustomRepeat(makeFixed) });
-    return { title: `Ripeti · dal ${Number(line.date.slice(8, 10))} (tocca la data per cambiarlo)`, items };
+    return { title: `Ogni quanto? · dal ${Number(line.date.slice(8, 10))}`, items };
   };
 
   /** "Togli ricorrenza" dal pannello: la riga resta, normale; la fissa e i mesi futuri non pagati spariscono. */
@@ -472,23 +472,61 @@ export default function NoteScreen() {
     } else setPendingCheck((v) => !v);
   };
   // Campanella nella riga in modifica: salvo il testo, poi avviso; senza data futura prima il giorno.
-  const [dayPick, setDayPick] = useState<{ id: number; y: number } | null>(null);
+  // Mini calendario aperto: per l'avviso (bell) o per il ↻ (repeat); id null = riga nuova in fondo.
+  const [dayPick, setDayPick] = useState<{ mode: 'bell' | 'repeat'; id: number | null; y: number; start?: string } | null>(null);
   const bellFromRow = (line: Line, text: string, y: number) => {
     endEdit(line, text);
     const l = getLine(line.id);
     if (!l) return; // diventata fissa: l'avviso si mette dalla campanella sulla riga
     if (l.status === 'planned') setRowMenu({ y, ...buildAlertMenu(l) });
-    else setDayPick({ id: l.id, y });
+    else setDayPick({ mode: 'bell', id: l.id, y });
+  };
+  /** ↻ (nella riga o nella barra): prima il giorno nel calendario, poi "Ogni quanto?". */
+  const startRepeat = (line: Line | null, text: string, y: number) => {
+    if (!line) {
+      setDayPick({ mode: 'repeat', id: null, y });
+      return;
+    }
+    endEdit(line, text);
+    const l = getLine(line.id);
+    if (!l) return; // il testo diceva già "ogni mese": è diventata fissa da sola
+    setDayPick({ mode: 'repeat', id: l.id, y, start: l.date });
   };
   const pickDay = (iso: string) => {
     const pick = dayPick;
     setDayPick(null);
-    const l = pick && getLine(pick.id);
-    if (!pick || !l) return;
-    changeDate(l, `${formatShortDate(iso)}/${iso.slice(0, 4)}`);
-    const after = getLine(l.id);
-    // Dopo la chiusura del calendario apro il menu dell'avviso.
-    if (after?.status === 'planned') setTimeout(() => setRowMenu({ y: pick.y, ...buildAlertMenu(after) }), 400);
+    if (!pick) return;
+    const dateText = `${formatShortDate(iso)}/${iso.slice(0, 4)}`;
+    // Dopo la chiusura del calendario apro il menu (avviso o frequenza).
+    const later = (f: () => void) => setTimeout(f, 400);
+    if (pick.mode === 'repeat' && pick.id === null) {
+      // riga nuova: aggiungo la data al testo, poi le parole della frequenza
+      setDraft((d) => `${d.replace(/\s+$/, '')} ${dateText}`.trim());
+      later(() => toolRepeat(pick.y, true));
+      return;
+    }
+    const l = pick.id !== null ? getLine(pick.id) : null;
+    if (!l) return;
+    if (pick.mode === 'bell') {
+      changeDate(l, dateText);
+      const after = getLine(l.id);
+      if (after?.status === 'planned') later(() => setRowMenu({ y: pick.y, ...buildAlertMenu(after) }));
+      return;
+    }
+    const rule = l.recurringId !== null ? listRecurring().find((r) => r.id === l.recurringId) ?? null : null;
+    if (rule) {
+      // già fissa: cambio il giorno della regola (questo mese e i successivi non ancora pagati)
+      const day = Number(iso.slice(8, 10));
+      if (day !== rule.day) {
+        updateRecurring(rule.id, parseLine(instanceRaw(rule)), day, rule.every, todayIso()).forEach((x) => cancelReminder(x));
+        refreshFixed();
+        reload();
+      }
+    } else {
+      changeDate(l, dateText);
+    }
+    const after = getLine(l.id) ?? l;
+    later(() => setRowMenu({ y: pick.y, ...buildRepeatMenu(after) }));
   };
 
   const toolBell = (y: number) => {
@@ -513,16 +551,21 @@ export default function NoteScreen() {
       ],
     });
   };
-  const toolRepeat = (y: number) => {
+  /** dayChosen = il giorno è già stato scelto nel calendario (riga nuova): ora solo la frequenza. */
+  const toolRepeat = (y: number, dayChosen = false) => {
     const l = editingLineNow();
     if (l) {
-      setRowMenu({ y, ...buildRepeatMenu(l, activeInput.current?.getText?.()) });
+      startRepeat(l, activeInput.current?.getText?.() ?? l.raw, y);
+      return;
+    }
+    if (!dayChosen) {
+      startRepeat(null, draft, y);
       return;
     }
     // riga nuova: aggiungo le parole al testo ("ogni mese"…), il resto lo capisce l'app
     setRowMenu({
       y,
-      title: 'Ripeti la riga che stai scrivendo',
+      title: 'Ogni quanto?',
       items: [
         ...REPEAT_OPTIONS.map((o) => ({
           label: o.label,
@@ -1055,7 +1098,7 @@ export default function NoteScreen() {
                 onLongPress={() => startDrag(item.id)}
                 onToggleSelect={() => toggleSelect(item.id)}
                 onToggleExcluded={() => {}}
-                onOpenRepeat={(text, y) => setRowMenu({ y, ...buildRepeatMenu(item, text) })}
+                onOpenRepeat={(text, y) => startRepeat(item, text, y)}
                 onOpenFixed={() => openRepeat(item, item.raw)}
                 onOpenBell={(text, y) => bellFromRow(item, text, y)}
                 onPasteLines={(text) => {
@@ -1193,8 +1236,11 @@ export default function NoteScreen() {
         onCustom={(r) => askCustomRepeat((u, n) => applySchedule(r, u, n, nextDateOf(r)))}
       />
       <DayPicker
-        key={dayPick ? `dp${dayPick.id}` : 'dp'}
+        key={dayPick ? `dp${dayPick.mode}${dayPick.id}` : 'dp'}
         visible={dayPick !== null}
+        title={dayPick?.mode === 'repeat' ? 'Che giorno?' : undefined}
+        allowPast={dayPick?.mode === 'repeat'}
+        start={dayPick?.start}
         today={todayIso()}
         theme={theme}
         onPick={pickDay}

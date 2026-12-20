@@ -1,5 +1,5 @@
-// Mini calendario per scegliere il giorno di una spesa (dalla campanella di una riga senza data).
-// Solo i giorni da domani in poi: l'avviso serve per le spese che devono ancora arrivare.
+// Mini calendario per scegliere il giorno di una spesa: dalla campanella (solo giorni da domani in poi,
+// l'avviso serve per le spese che devono ancora arrivare) o dal ↻ (anche giorni passati: l'affitto il 5).
 import { useState } from 'react';
 import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
 import { monthName } from '../lib/format';
@@ -12,14 +12,21 @@ interface Props {
   theme: Theme;
   onPick: (iso: string) => void;
   onClose: () => void;
+  /** Domanda in alto. */
+  title?: string;
+  /** Anche i giorni già passati (con ‹ verso i mesi prima). */
+  allowPast?: boolean;
+  /** Giorno da cui partire (mese mostrato e giorno evidenziato), YYYY-MM-DD. */
+  start?: string;
 }
 
 const WEEK = ['L', 'M', 'M', 'G', 'V', 'S', 'D'];
 const pad = (n: number) => String(n).padStart(2, '0');
 
-export function DayPicker({ visible, today, theme, onPick, onClose }: Props) {
+export function DayPicker({ visible, today, theme, onPick, onClose, title, allowPast, start }: Props) {
   const [ty, tm] = today.split('-').map(Number);
-  const [view, setView] = useState({ y: ty, m: tm });
+  const [sy, sm] = (start ?? today).split('-').map(Number);
+  const [view, setView] = useState({ y: sy, m: sm });
   const shift = (n: number) =>
     setView((v) => {
       const i = v.y * 12 + v.m - 1 + n;
@@ -28,13 +35,13 @@ export function DayPicker({ visible, today, theme, onPick, onClose }: Props) {
   const days = new Date(view.y, view.m, 0).getDate();
   const lead = (new Date(view.y, view.m - 1, 1).getDay() + 6) % 7; // lunedì = prima colonna
   const cells: (number | null)[] = [...Array(lead).fill(null), ...Array.from({ length: days }, (_, i) => i + 1)];
-  const isCurrent = view.y === ty && view.m === tm;
+  const isCurrent = !allowPast && view.y === ty && view.m === tm;
 
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
       <Pressable style={styles.backdrop} onPress={onClose} />
       <View style={[styles.sheet, { backgroundColor: theme.card }]}>
-        <Text style={[styles.title, { color: theme.secondary }]}>Che giorno è la spesa?</Text>
+        <Text style={[styles.title, { color: theme.secondary }]}>{title ?? 'Che giorno è la spesa?'}</Text>
         <View style={styles.head}>
           <Pressable onPress={() => shift(-1)} disabled={isCurrent} hitSlop={12}>
             <Text style={[styles.arrow, { color: isCurrent ? theme.faint : theme.accent }]}>‹</Text>
@@ -55,10 +62,13 @@ export function DayPicker({ visible, today, theme, onPick, onClose }: Props) {
           {cells.map((d, i) => {
             if (d === null) return <View key={`e${i}`} style={styles.cell} />;
             const iso = `${view.y}-${pad(view.m)}-${pad(d)}`;
-            const ok = iso > today;
+            const ok = allowPast || iso > today;
+            const on = iso === start;
             return (
               <Pressable key={iso} style={styles.cell} disabled={!ok} onPress={() => onPick(iso)}>
-                <Text style={[styles.day, { color: ok ? theme.text : theme.faint }]}>{d}</Text>
+                <View style={[styles.dot, on && { backgroundColor: theme.accent }]}>
+                  <Text style={[styles.day, { color: on ? '#FFFFFF' : ok ? theme.text : theme.faint }]}>{d}</Text>
+                </View>
               </Pressable>
             );
           })}
@@ -82,6 +92,7 @@ const styles = StyleSheet.create({
   cell: { width: `${100 / 7}%`, height: 42, alignItems: 'center', justifyContent: 'center' },
   week: { height: 24, fontSize: 12, textAlign: 'center' },
   day: { fontSize: 17 },
+  dot: { width: 36, height: 36, borderRadius: 18, alignItems: 'center', justifyContent: 'center' },
   cancel: { alignItems: 'center', marginTop: 10 },
   cancelText: { fontSize: 17, fontWeight: '600' },
 });
