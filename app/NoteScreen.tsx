@@ -1,7 +1,7 @@
 // L'unica schermata: una nota per mese. Scrivo, premo invio, la riga è salvata.
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
 import {
-  Alert, AppState, FlatList, InputAccessoryView, Keyboard, PanResponder, Platform,
+  Alert, AppState, FlatList, Keyboard, PanResponder, Platform,
   Pressable, StyleSheet, Text, TextInput, View,
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -41,7 +41,8 @@ import { textStyleFor, type StyleKey } from '../lib/textStyle';
 import { stripMarks, wrapSelection } from '../lib/rich';
 
 /** Id della barra sopra la tastiera (grassetto, corsivo…). */
-const FMT_BAR = 'fmt-bar';
+/** Altezza della barra sopra la tastiera. */
+const BAR_H = 47;
 import { groupLines, type ListItem } from '../lib/tags';
 import { useTheme } from '../lib/theme';
 
@@ -991,6 +992,8 @@ export default function NoteScreen() {
             keyboardShouldPersistTaps="handled"
             keyboardDismissMode="on-drag"
             automaticallyAdjustKeyboardInsets
+            // spazio per la barra sopra la tastiera, così l'ultima riga non ci finisce sotto
+            contentContainerStyle={{ paddingBottom: keyboardHeight > 0 ? BAR_H : 0 }}
             onScrollToIndexFailed={({ index, averageItemLength }) =>
               listRef.current?.scrollToOffset({ offset: index * averageItemLength, animated: true })
             }
@@ -1021,7 +1024,6 @@ export default function NoteScreen() {
                 }}
               >
               <LineRow
-                accessoryId={Platform.OS === 'ios' ? FMT_BAR : undefined}
                 onSwipeRight={() => {
                   // come in Note: scorri a destra per mettere/togliere il pallino (su una prevista, toccarlo = pagata)
                   setCheckbox(item.id, item.checkbox == null ? 0 : null);
@@ -1076,7 +1078,6 @@ export default function NoteScreen() {
                   style={[styles.input, { color: theme.text, fontWeight: theme.weight }]}
                   onFocus={() => (activeInput.current = bottomInput)}
                   onSelectionChange={(e) => (draftSel.current = e.nativeEvent.selection)}
-                  inputAccessoryViewID={Platform.OS === 'ios' ? FMT_BAR : undefined}
                   value={draft}
                   onChangeText={onDraftChange}
                   // multiline: così un testo incollato arriva con i suoi "a capo"; invio = salva la riga
@@ -1102,7 +1103,7 @@ export default function NoteScreen() {
           </View>
         </View>
         {selection !== null && (
-          <View style={[styles.toastWrap, { bottom: keyboardHeight || insets.bottom }]}>
+          <View style={[styles.toastWrap, { bottom: keyboardHeight ? keyboardHeight + BAR_H : insets.bottom }]}>
             <View style={[styles.selBar, { backgroundColor: theme.toastBg }]}>
               <Text style={[styles.selCount, { color: theme.toastText }]}>
                 {selection.size === 0 ? 'Tocca le righe' : selection.size === 1 ? '1 selezionata' : `${selection.size} selezionate`}
@@ -1142,7 +1143,7 @@ export default function NoteScreen() {
           </View>
         )}
         {toast && selection === null && (
-          <View style={[styles.toastWrap, { bottom: keyboardHeight || insets.bottom }]} pointerEvents="box-none">
+          <View style={[styles.toastWrap, { bottom: keyboardHeight ? keyboardHeight + BAR_H : insets.bottom }]} pointerEvents="box-none">
             <Toast {...toast} theme={theme} />
           </View>
         )}
@@ -1261,9 +1262,10 @@ export default function NoteScreen() {
         onClose={() => setCalendarOpen(false)}
       />
       {Platform.OS === 'ios' && (
-        // Barra sopra la tastiera, come in Note: stile del testo della riga che sto scrivendo
-        <InputAccessoryView nativeID={FMT_BAR}>
-          <View style={[styles.fmtBar, { backgroundColor: theme.card, borderTopColor: theme.separator }]}>
+        // Barra sopra la tastiera, come in Note: stile del testo, avviso e ripeti della riga che sto scrivendo.
+        // Disegnata da noi appena sopra la tastiera (la barra "accessoria" di iOS non compariva).
+        keyboardHeight > 0 && (
+          <View style={[styles.fmtBar, styles.fmtFloat, { bottom: keyboardHeight, backgroundColor: theme.card, borderTopColor: theme.separator }]}>
             {(['b', 'i', 'u', 's'] as StyleKey[]).map((k) => {
               const on = false;
               return (
@@ -1298,7 +1300,7 @@ export default function NoteScreen() {
               <Text style={[styles.fmtDone, { color: theme.orange }]}>Fine</Text>
             </Pressable>
           </View>
-        </InputAccessoryView>
+        )
       )}
     </SafeAreaView>
   );
@@ -1319,6 +1321,7 @@ const styles = StyleSheet.create({
   fixedTitle: { flex: 1, fontSize: 15, fontWeight: '700', letterSpacing: 0.6 },
   fixedTotal: { fontSize: 15, fontVariant: ['tabular-nums'] },
   toastWrap: { position: 'absolute', left: 0, right: 0 },
+  fmtFloat: { position: 'absolute', left: 0, right: 0, height: BAR_H },
   fmtBar: { flexDirection: 'row', alignItems: 'center', gap: 2, paddingHorizontal: 10, paddingVertical: 6, borderTopWidth: StyleSheet.hairlineWidth },
   fmtBtn: { minWidth: 34, height: 34, borderRadius: 8, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 6 },
   fmtText: { fontSize: 18 },
