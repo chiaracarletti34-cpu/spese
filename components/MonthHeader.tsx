@@ -50,6 +50,8 @@ export function MonthHeader(p: Props) {
         <Pressable onPress={p.onNext} hitSlop={16}>
           <Text style={[styles.arrow, { color: theme.faint }]}>›</Text>
         </Pressable>
+        {/* le frecce restano attaccate al mese: lo spazio libero va tra la › e "Seleziona" */}
+        <View style={styles.spacer} />
         {p.onBell && (
           <Pressable onPress={p.onBell} hitSlop={10} style={styles.bellBtn}>
             <Bell color={theme.orange} />
@@ -92,7 +94,8 @@ export function MonthHeader(p: Props) {
 const styles = StyleSheet.create({
   wrap: { paddingHorizontal: 20, paddingTop: 6, paddingBottom: 18 },
   titleRow: { flexDirection: 'row', alignItems: 'center', marginLeft: -6, marginBottom: 4 },
-  titlePress: { flex: 1 },
+  titlePress: { flexShrink: 1 },
+  spacer: { flex: 1 },
   title: { fontSize: 26, fontWeight: '700', letterSpacing: 0.3 },
   arrow: { fontSize: 24, paddingHorizontal: 6, marginTop: 2 },
   bellBtn: { paddingHorizontal: 8, paddingVertical: 4, marginRight: 14, transform: [{ scale: 1.25 }] },
