@@ -1033,6 +1033,7 @@ export default function NoteScreen() {
                 onToggleSelect={() => toggleSelect(item.id)}
                 onToggleExcluded={() => {}}
                 onOpenRepeat={(text, y) => setRowMenu({ y, ...buildRepeatMenu(item, text) })}
+                onOpenFixed={() => openRepeat(item, item.raw)}
                 onPasteLines={(text) => {
                   // Incollate più righe dentro una riga: la prima prende il posto di questa, le altre si aggiungono.
                   const [first, ...rest] = splitPasted(text);

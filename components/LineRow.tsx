@@ -39,6 +39,8 @@ interface Props {
   onPasteLines: (text: string) => void;
   /** ↻ accanto alla riga in modifica: apre il pannellino della ricorrenza (testo attuale). */
   onOpenRepeat: (text: string, pageY: number) => void;
+  /** Tocco sulla data di una fissa: pannellino della fissa (cosa, quanto, giorno, ogni quanto). */
+  onOpenFixed?: () => void;
   /** Barra sopra la tastiera (grassetto, corsivo…) collegata al testo in modifica. */
   accessoryId?: string;
   /** Tocco sulla campanella: impostazioni dei promemoria. */
@@ -248,12 +250,6 @@ export function LineRow(props: Props) {
               );
             })()}
           </Text>
-          {fixed && (
-            // ↻ di una fissa: tocco = menu Ripeti (ogni mese, ogni 2 mesi… o non si ripete)
-            <Pressable onPress={(e) => props.onOpenRepeat(line.raw, e.nativeEvent.pageY)} hitSlop={10} disabled={props.selecting}>
-              <Text style={[styles.fixed, { color: theme.accent }]}>↻</Text>
-            </Pressable>
-          )}
           {(planned || (fixed && line.status === 'planned')) && line.kind !== 'balance' && (
             // Campanella su ogni prevista e fissa: tocco = menu dell'avviso, come su Calendario.
             // Grigia = automatico; colorata = scelto a mano; chiara = nessun avviso.
@@ -266,8 +262,12 @@ export function LineRow(props: Props) {
             </Pressable>
           )}
           {showDate && dateDraft === null && (
-            // Tocco sulla data = la cambio
-            <Pressable onPress={() => setDateDraft(formatShortDate(line.date))} hitSlop={8} disabled={props.selecting}>
+            // Tocco sulla data = la cambio; sulle fisse (data blu) apre il pannellino della fissa.
+            <Pressable
+              onPress={() => (fixed && props.onOpenFixed ? props.onOpenFixed() : setDateDraft(formatShortDate(line.date)))}
+              hitSlop={8}
+              disabled={props.selecting}
+            >
               <Text style={[styles.date, { color: planned ? theme.orange : fixed ? theme.accent : theme.secondary }]}>
                 {props.noDate ? 's.d.' : formatShortDate(line.date)}
                 {parseLineAlerts(line.reminder)?.time ? ` ${parseLineAlerts(line.reminder)!.time}` : ''}
@@ -361,7 +361,6 @@ const styles = StyleSheet.create({
   date: { fontSize: 13 },
   amount: { fontSize: 17, fontVariant: ['tabular-nums'] },
   balanceText: { fontWeight: '600' },
-  fixed: { fontSize: 15, fontWeight: '700' },
   editRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   flex: { flex: 1 },
   repeatBtn: { paddingHorizontal: 4, paddingVertical: 2 },
