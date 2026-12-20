@@ -466,7 +466,7 @@ export default function NoteScreen() {
   };
   // Campanella nella riga in modifica: salvo il testo, poi avviso; senza data futura prima il giorno.
   // Mini calendario aperto: per l'avviso (bell) o per il ↻ (repeat); id null = riga nuova in fondo.
-  const [dayPick, setDayPick] = useState<{ mode: 'bell' | 'repeat'; id: number | null; y: number; start?: string } | null>(null);
+  const [dayPick, setDayPick] = useState<{ mode: 'bell' | 'repeat' | 'saldo'; id: number | null; y: number; start?: string } | null>(null);
   const bellFromRow = (line: Line, text: string, y: number) => {
     endEdit(line, text);
     const l = getLine(line.id);
@@ -500,6 +500,13 @@ export default function NoteScreen() {
     }
     const l = pick.id !== null ? getLine(pick.id) : null;
     if (!l) return;
+    if (pick.mode === 'saldo') {
+      // il saldo è di quel giorno: da lì in poi l'app toglie le spese e aggiunge le entrate
+      setDate(l.id, iso, 'done', `saldo ${formatNumber(l.amountCents ?? 0)}`);
+      reload();
+      later(() => setAccountOpen(true));
+      return;
+    }
     if (pick.mode === 'bell') {
       changeDate(l, dateText);
       const after = getLine(l.id);
@@ -954,7 +961,8 @@ export default function NoteScreen() {
 
   /** Conto: salvo una riga "saldo" con la data di oggi; da lì partono i calcoli. */
   const saveAccount = (cents: number) => {
-    insertBalance(cents, todayIso(), `saldo ${formatNumber(cents)}`);
+    // stesso giorno del saldo che c'era (se l'avevo spostato indietro resta lì); il primo è di oggi
+    insertBalance(cents, breakdown.anchor?.date ?? todayIso(), `saldo ${formatNumber(cents)}`);
     // Primo saldo: chiudo. Saldo cambiato dal calcolo: resto lì e vedo il calcolo aggiornato.
     if (!hasAccount) setAccountOpen(false);
     setHasAccount(true);
@@ -1234,13 +1242,16 @@ export default function NoteScreen() {
       <DayPicker
         key={dayPick ? `dp${dayPick.mode}${dayPick.id}` : 'dp'}
         visible={dayPick !== null}
-        title={dayPick?.mode === 'repeat' ? 'Che giorno?' : undefined}
-        allowPast={dayPick?.mode === 'repeat'}
+        title={dayPick?.mode === 'repeat' ? 'Che giorno?' : dayPick?.mode === 'saldo' ? 'Di che giorno è il saldo?' : undefined}
+        allowPast={dayPick?.mode === 'repeat' || dayPick?.mode === 'saldo'}
         start={dayPick?.start}
         today={todayIso()}
         theme={theme}
         onPick={pickDay}
-        onClose={() => setDayPick(null)}
+        onClose={() => {
+          if (dayPick?.mode === 'saldo') setTimeout(() => setAccountOpen(true), 400);
+          setDayPick(null);
+        }}
       />
       <AlertMenu
         visible={rowMenu !== null}
@@ -1273,6 +1284,13 @@ export default function NoteScreen() {
         todayValue={position === 'current' ? balanceNow : null}
         endValue={balanceEnd}
         endLabel={`Saldo a fine ${monthName(month.m)}`}
+        onPickDate={() => {
+          const a = breakdown.anchor;
+          if (!a) return;
+          // chiudo il foglio, scelgo il giorno, poi lo riapro
+          setAccountOpen(false);
+          setTimeout(() => setDayPick({ mode: 'saldo', id: a.id, y: 0, start: a.date }), 400);
+        }}
         onToggle={(id) => {
           const l = getLine(id);
           if (!l) return;

@@ -61,32 +61,32 @@ export function MonthHeader(p: Props) {
           <Text style={[styles.select, { color: theme.orange }]}>Seleziona</Text>
         </Pressable>
       </View>
-      {/* Speso (già pagato) · Da spendere (previste + fisse non pagate) · Totale (la somma). */}
+      {/* Speso (già fatte, non fisse) · Previste · Fisse (tutte quelle del mese) · Saldo totale a fine mese.
+          Tocco sui primi tre = le righe; tocco sul saldo = saldo conto (quanto ho e da quando, pallini per le voci). */}
       <View style={styles.stats}>
         {[
-          { label: 'Speso', value: t.spent, kind: 'spent' as DetailKind, color: theme.secondary, est: t.spentHasEstimate },
-          { label: 'Da spendere', value: t.planned + t.fixedDue, kind: 'due' as DetailKind, color: theme.orange, est: t.plannedHasEstimate },
-          { label: 'Totale', value: t.spent + t.planned + t.fixedDue, kind: 'total' as DetailKind, color: theme.text, est: t.spentHasEstimate || t.plannedHasEstimate },
-        ].map((st, i) => (
-          <Pressable key={st.label} onPress={() => p.onDetail(st.kind)} hitSlop={6} style={[styles.stat, i === 2 && styles.right]}>
+          { label: 'Speso', value: t.spent - (t.fixed - t.fixedDue), kind: 'spent' as DetailKind, color: theme.secondary, est: t.spentHasEstimate },
+          { label: 'Previste', value: t.planned, kind: 'planned' as DetailKind, color: theme.orange, est: t.plannedHasEstimate },
+          { label: 'Fisse', value: t.fixed, kind: 'fixed' as DetailKind, color: theme.accent, est: false },
+        ].map((st) => (
+          <Pressable key={st.label} onPress={() => p.onDetail(st.kind)} hitSlop={6} style={styles.stat}>
             <Text style={[styles.statLabel, { color: theme.secondary }]}>{st.label}</Text>
             <Text style={[styles.statValue, { color: st.value ? st.color : theme.faint }]} numberOfLines={1} adjustsFontSizeToFit>
               {pre(st.est, st.value)}{formatEuro(st.value)}
             </Text>
           </Pressable>
         ))}
+        <Pressable onPress={p.onAccountPress} hitSlop={6} style={[styles.stat, styles.right]}>
+          <Text style={[styles.statLabel, { color: theme.secondary }]}>Saldo totale</Text>
+          {p.hasAccount && p.balanceEnd ? (
+            <Text style={[styles.statValue, { color: p.balanceEnd.value < 0 ? theme.danger : theme.green }]} numberOfLines={1} adjustsFontSizeToFit>
+              {formatEuro(p.balanceEnd.value)}
+            </Text>
+          ) : (
+            <Text style={[styles.statValue, { color: theme.accent }]}>Aggiungi</Text>
+          )}
+        </Pressable>
       </View>
-      {/* Saldo totale: quanto avrò sul conto a fine mese. Tocco = saldo conto (scrivo quanto ho oggi, pallini per le voci). */}
-      <Pressable onPress={p.onAccountPress} hitSlop={6} style={[styles.saldoRow, { borderTopColor: theme.separator }]}>
-        <Text style={[styles.statLabel, { color: theme.secondary }]}>Saldo totale</Text>
-        {p.hasAccount && p.balanceEnd ? (
-          <Text style={[styles.statValue, { color: p.balanceEnd.value < 0 ? theme.danger : theme.green }]} numberOfLines={1}>
-            {formatEuro(p.balanceEnd.value)}
-          </Text>
-        ) : (
-          <Text style={[styles.addSaldo, { color: theme.accent }]}>Aggiungi saldo</Text>
-        )}
-      </Pressable>
     </View>
   );
 }
@@ -100,7 +100,7 @@ const styles = StyleSheet.create({
   arrow: { fontSize: 24, paddingHorizontal: 6, marginTop: 2 },
   bellBtn: { paddingHorizontal: 8, paddingVertical: 4, marginRight: 14, transform: [{ scale: 1.25 }] },
   select: { fontSize: 14, fontWeight: '500', marginLeft: 4 },
-  stats: { flexDirection: 'row', marginTop: 8, gap: 14 },
+  stats: { flexDirection: 'row', marginTop: 8, gap: 10 },
   stats2: { marginTop: 8 },
   statValue2: { fontSize: 15, fontWeight: '600', fontVariant: ['tabular-nums'], marginTop: 1 },
   stat: { flex: 1 },

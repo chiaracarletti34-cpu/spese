@@ -15,7 +15,7 @@ export function matchesDetail(l: Line, kind: DetailKind): boolean {
   if (l.amountCents === null) return false;
   const fixed = l.recurringId !== null && l.kind === 'expense';
   if (kind === 'fixed') return fixed;
-  if (kind === 'spent') return l.kind === 'expense' && l.status === 'done'; // già pagate, fisse comprese
+  if (kind === 'spent') return l.kind === 'expense' && l.status === 'done' && !fixed; // le fisse hanno il loro totale
   if (kind === 'total') return l.kind === 'expense'; // tutte le spese del mese
   if (kind === 'income') return l.kind === 'income'; // ricevute e in arrivo
   if (kind === 'due') return l.kind === 'expense' && l.status === 'planned'; // previste + fisse non ancora pagate

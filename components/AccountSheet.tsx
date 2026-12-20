@@ -25,6 +25,8 @@ interface Props {
   endValue: BalanceValue | null;
   endLabel: string;
   onToggle: (id: number) => void;
+  /** Tocco sulla data del saldo: la cambio (il saldo può essere di qualche giorno fa). */
+  onPickDate: () => void;
 }
 
 const dm = (iso: string) => `${iso.slice(8, 10)}/${iso.slice(5, 7)}`;
@@ -56,16 +58,23 @@ export function AccountSheet(p: Props) {
     p.onSave(negative ? -cents : cents);
   };
 
-  // Solo quello che deve ancora succedere: il resto è già nel saldo di oggi.
-  const coming = p.items.filter((m) => !(m.status === 'done' && m.date <= p.today));
+  // Tutto quello che succede dopo il saldo (fatte da quel giorno, previste e fisse fino a fine mese).
+  const coming = p.items;
 
-  const shownToday = p.todayValue?.value ?? current ?? p.anchor?.amountCents ?? 0;
+  // Il saldo come l'ho scritto, con il suo giorno.
+  const shownToday = p.anchor?.amountCents ?? current ?? 0;
+  const anchorDate = p.anchor?.date ?? p.today;
   const view = (
     <>
       <Text style={[styles.title, { color: theme.text }]}>Saldo conto</Text>
 
       <View style={[styles.line, styles.firstLine]}>
-        <Text style={[styles.lineLabel, { color: theme.text }]}>Oggi</Text>
+        <Text style={[styles.lineLabel, { color: theme.text }]}>
+          Saldo del{' '}
+          <Text style={[styles.editable, { color: theme.accent, textDecorationColor: theme.faint }]} onPress={p.onPickDate} suppressHighlighting>
+            {dm(anchorDate)}
+          </Text>
+        </Text>
         {inline ? (
           <View style={styles.inlineRow}>
             <TextInput
