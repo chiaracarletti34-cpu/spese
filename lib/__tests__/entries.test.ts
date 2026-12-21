@@ -154,3 +154,27 @@ describe('spesa aggiunta da "Speso"', () => {
     expect(on('cinema 9 domani')).toBe('2026-12-23');
   });
 });
+
+describe('valgono per ogni mese, non solo quello attuale', () => {
+  const now = new Date(2026, 11, 22);
+  const views = Array.from({ length: 30 }, (_, i) => ({ y: 2026 + Math.floor(i / 12), m: (i % 12) + 1 })); // gen 2026 → giu 2028
+  const ym = (v: { y: number; m: number }) => `${v.y}-${String(v.m).padStart(2, '0')}`;
+
+  test.each(views)('pagina $m/$y', (v) => {
+    const parse = (t: string) => parseLine(t, now, v);
+    const current = ym(v) === '2026-12';
+    // senza data: nel mese che guardo
+    expect(parse('gatto spesa per gatto 10 euro').date.slice(0, 7)).toBe(ym(v));
+    // da Speso, solo il giorno: nel mese che guardo
+    expect(spentDate('pizza 12 il 10', parse('pizza 12 il 10'), now, v)).toBe(`${ym(v)}-10`);
+    // fissa con solo il giorno: parte dal mese che guardo
+    const f = 'palestra ogni 10 del mese 29 euro';
+    expect(fixedStartDate(f, parse(f), now, v)).toBe(`${ym(v)}-10`);
+    // fissa senza data
+    const s = 'palestra 10 euro ogni mese';
+    expect(fixedStartDate(s, parse(s), now, v)).toBe(current ? '2026-12-22' : `${ym(v)}-01`);
+    // fissa con il mese scritto: parte da quel mese
+    const o = 'palestra 29 euro 5 ottobre ogni mese';
+    expect(fixedStartDate(o, parse(o), now, v).slice(5)).toBe('10-05');
+  });
+});

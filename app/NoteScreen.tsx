@@ -1307,7 +1307,10 @@ export default function NoteScreen() {
           setRules(listRecurring());
           setFixedOpen(true);
         }}
-        onClose={() => setDetail(null)}
+        onClose={(message) => {
+          setDetail(null);
+          if (message) showToast({ message });
+        }}
         onPick={(l) => {
           // Tocco su una voce: vado al suo mese e la evidenzio.
           setDetail(null);

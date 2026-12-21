@@ -1,5 +1,5 @@
 // Elenco delle voci dietro un totale ("Speso", "Entrate", "Previste"), per questo mese e il precedente.
-import { useState } from 'react';
+import { useEffect, useRef, useState, type RefObject } from 'react';
 import { KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import type { Line } from '../db';
 import { formatEuro, formatLineAmount, formatShortDate, monthName } from '../lib/format';
@@ -34,7 +34,8 @@ interface Props {
   lines: Line[];
   prevLines: Line[];
   theme: Theme;
-  onClose: () => void;
+  /** message = dove è finita la spesa salvata toccando Fine (se non è in questo elenco). */
+  onClose: (message?: string | null) => void;
   onPick: (line: Line) => void;
   /** Solo per le previste: includo o tolgo la voce dai totali e dalla previsione del conto. */
   onToggleForecast: (line: Line) => void;
@@ -44,21 +45,38 @@ interface Props {
   onAdd: (kind: DetailKind, text: string) => { ok: boolean; message: string | null };
 }
 
-/** "Aggiungi spesa" sotto le voci del mese: tocco, scrivo come nella nota, invio = salvata. */
-function AddRow({ kind, theme, onAdd }: Pick<Props, 'theme' | 'onAdd'> & { kind: DetailKind }) {
+type AddResult = { ok: boolean; message: string | null };
+
+/** "Aggiungi spesa" sotto le voci del mese: tocco, scrivo come nella nota, invio (o Fine) = salvata. */
+function AddRow({ kind, theme, onAdd, saver }: Pick<Props, 'theme' | 'onAdd'> & {
+  kind: DetailKind;
+  /** Per il tasto Fine: salva quello che sto scrivendo. */
+  saver: RefObject<(() => AddResult) | null>;
+}) {
   const [open, setOpen] = useState(false);
   const [text, setText] = useState('');
   const [message, setMessage] = useState<string | null>(null);
 
-  const save = () => {
+  const save = (): AddResult => {
     const t = text.trim();
-    if (!t) return setOpen(false);
+    if (!t) {
+      setOpen(false);
+      return { ok: true, message: null };
+    }
     const r = onAdd(kind, t);
     setMessage(r.message);
-    if (!r.ok) return; // manca la cifra: il testo resta, lo completo
-    setText('');
-    setOpen(false);
+    if (r.ok) {
+      setText('');
+      setOpen(false);
+    } // altrimenti manca la cifra: il testo resta, lo completo
+    return r;
   };
+  useEffect(() => {
+    saver.current = save;
+    return () => {
+      saver.current = null;
+    };
+  });
 
   return (
     <View style={styles.add}>
@@ -95,7 +113,15 @@ function AddRow({ kind, theme, onAdd }: Pick<Props, 'theme' | 'onAdd'> & { kind:
 }
 
 export function DetailSheet({ kind, month, prevMonth, lines, prevLines, theme, onClose, onPick, onToggleForecast, onManageFixed, onAdd }: Props) {
+  const saver = useRef<(() => AddResult) | null>(null);
   if (!kind) return null;
+
+  /** Fine o tocco fuori: prima salvo quello che sto scrivendo. Se manca la cifra, con Fine resto qui. */
+  const close = (stay: boolean) => {
+    const r = saver.current?.() ?? null;
+    if (r && !r.ok && stay) return;
+    onClose(r?.ok ? r.message : null);
+  };
 
   const pick = (ls: Line[]) =>
     ls.filter((l) => matchesDetail(l, kind)).sort((a, b) => (a.date === b.date ? a.id - b.id : a.date < b.date ? -1 : 1));
@@ -149,7 +175,7 @@ export function DetailSheet({ kind, month, prevMonth, lines, prevLines, theme, o
           </Pressable>
         );
       })}
-      {add && <AddRow kind={kind} theme={theme} onAdd={onAdd} />}
+      {add && <AddRow kind={kind} theme={theme} onAdd={onAdd} saver={saver} />}
     </View>
   );
 
@@ -158,9 +184,9 @@ export function DetailSheet({ kind, month, prevMonth, lines, prevLines, theme, o
 
   return (
     // Riquadro che sale dal basso, come "Saldo conto"
-    <Modal visible transparent animationType="fade" onRequestClose={onClose}>
+    <Modal visible transparent animationType="fade" onRequestClose={() => close(false)}>
       <KeyboardAvoidingView style={styles.screen} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-      <Pressable style={styles.backdrop} onPress={onClose} />
+      <Pressable style={styles.backdrop} onPress={() => close(false)} />
       <View style={[styles.card, { backgroundColor: theme.card }]}>
         <View style={styles.bar}>
           <Text style={[styles.title, { color: theme.text }]}>{TITLES[kind]}</Text>
@@ -181,7 +207,7 @@ export function DetailSheet({ kind, month, prevMonth, lines, prevLines, theme, o
           {section(prevMonth, prev, prevTotal)}
         </ScrollView>
         <View style={styles.buttons}>
-          <Pressable onPress={onClose} hitSlop={10} style={[styles.btn, { backgroundColor: theme.orange }]}>
+          <Pressable onPress={() => close(true)} hitSlop={10} style={[styles.btn, { backgroundColor: theme.orange }]}>
             <Text style={styles.btnText}>Fine</Text>
           </Pressable>
         </View>
