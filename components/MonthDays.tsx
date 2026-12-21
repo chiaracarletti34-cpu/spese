@@ -75,8 +75,15 @@ export function MonthDays({ month, today, items, totalOut, totalApprox, onOpenBa
         </Pressable>
 
         <View style={styles.header}>
-          <View style={styles.flex}>
+          <View style={[styles.flex, styles.monthRow]}>
             <Text style={[styles.month, { color: theme.text }]} numberOfLines={1}>{capital(monthName(month.m))}</Text>
+            {/* frecce accanto al mese: mese prima / mese dopo (si può anche scorrere) */}
+            <Pressable onPress={onPrev} hitSlop={8}>
+              <Text style={[styles.arrow, { color: theme.orange }]}>‹</Text>
+            </Pressable>
+            <Pressable onPress={onNext} hitSlop={8}>
+              <Text style={[styles.arrow, { color: theme.orange }]}>›</Text>
+            </Pressable>
           </View>
           {totalOut > 0 && (
             <View style={styles.headTotal}>
@@ -152,6 +159,8 @@ const styles = StyleSheet.create({
   header: { flexDirection: 'row', alignItems: 'flex-end', paddingHorizontal: 4, marginTop: 6, marginBottom: 14 },
   year: { fontSize: 15, fontWeight: '700', letterSpacing: 0.5 },
   month: { fontSize: 36, fontWeight: '800', letterSpacing: -0.5 },
+  monthRow: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+  arrow: { fontSize: 32, fontWeight: '300', paddingHorizontal: 8 },
   headTotal: { alignItems: 'flex-end', paddingBottom: 5 },
   headLabel: { fontSize: 11, fontWeight: '700', letterSpacing: 1 },
   headValue: { fontSize: 22, fontWeight: '700', fontVariant: ['tabular-nums'], marginTop: 1 },
