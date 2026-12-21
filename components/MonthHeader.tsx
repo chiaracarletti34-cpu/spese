@@ -64,11 +64,11 @@ export function MonthHeader(p: Props) {
           <Text style={[styles.select, { color: theme.orange }]}>Seleziona</Text>
         </Pressable>
       </View>
-      {/* Speso (già fatte, non fisse) · Previste · Fisse (tutte quelle del mese) · Saldo totale a fine mese.
+      {/* Speso (già fatte, comprese le fisse già passate) · Previste · Fisse (tutte quelle del mese) · Saldo totale a fine mese.
           Tocco sui primi tre = le righe; tocco sul saldo = saldo conto (quanto ho e da quando, pallini per le voci). */}
       <View style={styles.stats}>
         {[
-          { label: 'Speso', value: t.spent - (t.fixed - t.fixedDue), kind: 'spent' as DetailKind, color: theme.secondary, est: t.spentHasEstimate },
+          { label: 'Speso', value: t.spent, kind: 'spent' as DetailKind, color: theme.secondary, est: t.spentHasEstimate },
           { label: 'Previste', value: t.planned, kind: 'planned' as DetailKind, color: theme.orange, est: t.plannedHasEstimate },
           { label: 'Fisse', value: t.fixed, kind: 'fixed' as DetailKind, color: theme.accent, est: false },
         ].map((st) => (

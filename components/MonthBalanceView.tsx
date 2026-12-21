@@ -67,7 +67,7 @@ export function MonthBalanceView({ month, data: d, account, theme, onBack, onOpe
 
       <Text style={[styles.section, { color: theme.secondary }]}>USCITE</Text>
       <View style={[styles.box, { backgroundColor: theme.card }]}>
-        {row('Speso', eur(d.spent - (d.fixedTotal - d.fixedDue)), { dot: theme.secondary })}
+        {row('Speso', eur(d.spent), { dot: theme.secondary })}
         {sep}
         {row('Previste', eur(d.planned), {
           dot: theme.orange,
@@ -76,7 +76,7 @@ export function MonthBalanceView({ month, data: d, account, theme, onBack, onOpe
         {sep}
         {row('Fisse', eur(d.fixedTotal), {
           dot: theme.accent,
-          sub: d.fixedDue ? `da pagare ${eur(d.fixedDue)}` : d.fixedTotal ? 'tutte pagate' : undefined,
+          sub: d.fixedDue ? `da pagare ${eur(d.fixedDue)}, il resto è già in Speso` : d.fixedTotal ? 'già in Speso' : undefined,
         })}
         {sep}
         {row('Totale uscite', `${pre}${eur(d.out)}`, { strong: true })}

@@ -32,7 +32,7 @@ import { LineRow } from '../components/LineRow';
 import { MonthHeader, type MonthPosition } from '../components/MonthHeader';
 import { Toast } from '../components/Toast';
 import { currentMonth, monthEnd, monthOf, sameMonth, shiftMonth, todayIso } from '../lib/dates';
-import { reparse, statusAfterEdit, statusForNew } from '../lib/entries';
+import { fixedStartDate, reparse, statusAfterEdit, statusForNew } from '../lib/entries';
 import { formatEuro, formatMonth, formatNumber, formatShortDate, monthName } from '../lib/format';
 import { cancelReminder, onReminderOpened, resyncAll, syncReminder } from '../lib/notifications';
 import { rawWithAmount } from '../lib/reminder';
@@ -795,11 +795,10 @@ export default function NoteScreen() {
     const p = parseLine(text, new Date(), month);
     if (p.recurring && (p.kind === 'expense' || p.kind === 'income' || p.kind === 'note')) {
       // Spesa fissa (o promemoria fisso senza cifra): salvo la regola, le righe dei mesi le genera refreshFixed.
-      // Ogni mese: parte dal mese che sto guardando, anche se il giorno è già passato (così la riga resta qui).
+      // Ogni mese: parte dal mese scritto ("5 ottobre") o, se c'è solo il giorno, da quello che sto guardando.
       // Le altre frequenze (es. "il 15/1 ogni anno") partono dalla data scritta.
-      const viewYm = `${month.y}-${String(month.m).padStart(2, '0')}`;
       const day = p.noDate ? NO_DAY : Number(p.date.slice(8, 10));
-      const rp = p.unit !== 'week' && (p.every === 1 || p.noDate) ? { ...p, date: instanceDate(viewYm, day) } : p;
+      const rp = { ...p, date: fixedStartDate(text, p, new Date(), month) };
       const ruleId = createRecurring(rp, day);
       if (p.time) setRuleReminder(ruleId, JSON.stringify({ time: p.time, alerts: null, v: 2 }));
       lastAutoFixed.current = { ruleId, ym: ymOf(rp.date) };
@@ -919,9 +918,8 @@ export default function NoteScreen() {
       deleteLine(line.id);
       // Come quando la scrivo in fondo: ogni mese parte dal mese della riga, anche se il giorno è già passato,
       // così la fissa compare subito qui (prima saltava al mese dopo e spariva).
-      const lineYm = line.date.slice(0, 7);
       const day = p.noDate ? NO_DAY : Number(p.date.slice(8, 10));
-      const rp = p.unit !== 'week' && (p.every === 1 || p.noDate) ? { ...p, date: instanceDate(lineYm, day) } : p;
+      const rp = { ...p, date: fixedStartDate(t, p, new Date(line.createdAt), monthOf(line.date)) };
       const newRule = createRecurring(rp, day);
       if (p.time) setRuleReminder(newRule, JSON.stringify({ time: p.time, alerts: null, v: 2 }));
       refreshFixed();

@@ -1,6 +1,6 @@
 import { describe, test, expect } from '@jest/globals';
 import { parseLine } from '../parser';
-import { reparse, statusAfterEdit, statusForNew } from '../entries';
+import { fixedStartDate, reparse, statusAfterEdit, statusForNew } from '../entries';
 import { monthTotals } from '../totals';
 
 const TODAY = '2026-12-16';
@@ -111,5 +111,29 @@ describe('importo cambiato toccando la cifra', () => {
 
   test('descrizione con numeri: conta l\'ultima cifra', () => {
     expect(reparse(line, rebuild('2 pizze', '18')).amountCents).toBe(1800);
+  });
+});
+
+describe('da quando parte una fissa "ogni mese"', () => {
+  const now = new Date(2026, 11, 22);
+  const dic = { y: 2026, m: 12 };
+  const ott = { y: 2026, m: 10 };
+  const start = (t: string, view: { y: number; m: number }) => fixedStartDate(t, parseLine(t, now, view), now, view);
+
+  test('mese scritto: parte da lì anche se guardo un altro mese', () => {
+    expect(start('palestra 29 euro 5 ottobre ogni mese', dic)).toBe('2026-10-05');
+    expect(start('5/10 palestra 29 ogni mese', dic)).toBe('2026-10-05');
+    expect(start('palestra 29 euro 5 ottobre ogni mese', ott)).toBe('2026-10-05');
+    expect(start('corso 50 5 febbraio ogni mese', dic)).toBe('2027-02-05');
+  });
+
+  test('solo il giorno: parte dal mese che guardo, anche se è già passato', () => {
+    expect(start('palestra ogni 10 del mese 29 euro', dic)).toBe('2026-12-10');
+    expect(start('palestra 29 euro il 5 di ogni mese', ott)).toBe('2026-10-05');
+    expect(start('palestra 29 ogni mese', dic)).toBe('2026-12-22');
+  });
+
+  test('ogni anno: resta la data scritta', () => {
+    expect(start('bollo 180 il 15/1 ogni anno', dic)).toBe('2027-01-15');
   });
 });

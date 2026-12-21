@@ -1,6 +1,7 @@
 // Regole su come una riga diventa "fatta" o "prevista", e su come si reinterpreta quando la modifico.
-import { parseLine, type ParsedLine } from './parser';
-import { monthOf } from './dates';
+import { parseLine, type MonthRef, type ParsedLine } from './parser';
+import { monthOf, shiftMonth } from './dates';
+import { instanceDate, NO_DAY } from './recurring';
 
 type Status = 'done' | 'planned';
 
@@ -32,4 +33,18 @@ export function statusAfterEdit(line: Existing, p: ParsedLine, today: string): S
   if (p.date > today || p.pending) return 'planned';
   if (line.amountCents === null) return 'done'; // era una nota, ora è una spesa nel passato
   return line.status;
+}
+
+/**
+ * Da quando parte una fissa "ogni mese" scritta nella pagina "view".
+ * Se ho scritto il mese ("5 ottobre", "5/10") parte da lì, anche se sto guardando un altro mese;
+ * se c'è solo il giorno ("il 5", "ogni 10 del mese") parte dal mese che sto guardando, anche se il giorno è già passato.
+ */
+export function fixedStartDate(text: string, p: ParsedLine, today: Date, view: MonthRef): string {
+  if (p.unit === 'week' || p.unit === 'day' || (p.every !== 1 && !p.noDate)) return p.date;
+  // Il mese è scritto se resta lo stesso anche rileggendo il testo da una pagina lontana.
+  const far = parseLine(text, today, shiftMonth(view, 6));
+  if (!p.noDate && far.date.slice(5, 7) === p.date.slice(5, 7)) return p.date;
+  const ym = `${view.y}-${String(view.m).padStart(2, '0')}`;
+  return instanceDate(ym, p.noDate ? NO_DAY : Number(p.date.slice(8, 10)));
 }
