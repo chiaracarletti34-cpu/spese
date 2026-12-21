@@ -1,5 +1,6 @@
 // Elenco delle voci dietro un totale ("Speso", "Entrate", "Previste"), per questo mese e il precedente.
-import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useState } from 'react';
+import { KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import type { Line } from '../db';
 import { formatEuro, formatLineAmount, formatShortDate, monthName } from '../lib/format';
 import type { MonthRef } from '../lib/parser';
@@ -39,9 +40,61 @@ interface Props {
   onToggleForecast: (line: Line) => void;
   /** Solo per le fisse: apre l'elenco delle spese fisse (data, frequenza, ferma). */
   onManageFixed?: () => void;
+  /** "Aggiungi spesa": salva la riga nella nota del mese; message = errore o dove è finita. */
+  onAdd: (kind: DetailKind, text: string) => { ok: boolean; message: string | null };
 }
 
-export function DetailSheet({ kind, month, prevMonth, lines, prevLines, theme, onClose, onPick, onToggleForecast, onManageFixed }: Props) {
+/** "Aggiungi spesa" sotto le voci del mese: tocco, scrivo come nella nota, invio = salvata. */
+function AddRow({ kind, theme, onAdd }: Pick<Props, 'theme' | 'onAdd'> & { kind: DetailKind }) {
+  const [open, setOpen] = useState(false);
+  const [text, setText] = useState('');
+  const [message, setMessage] = useState<string | null>(null);
+
+  const save = () => {
+    const t = text.trim();
+    if (!t) return setOpen(false);
+    const r = onAdd(kind, t);
+    setMessage(r.message);
+    if (!r.ok) return; // manca la cifra: il testo resta, lo completo
+    setText('');
+    setOpen(false);
+  };
+
+  return (
+    <View style={styles.add}>
+      {open ? (
+        <TextInput
+          style={[styles.addInput, { color: theme.text, borderBottomColor: theme.orange }]}
+          value={text}
+          onChangeText={(v) => {
+            setText(v);
+            setMessage(null);
+          }}
+          placeholder={kind === 'fixed' ? 'es. palestra 29 il 10' : kind === 'planned' ? 'es. dentista 60 il 28' : 'es. pizza 12,50'}
+          placeholderTextColor={theme.faint}
+          autoFocus
+          autoCorrect={false}
+          returnKeyType="done"
+          submitBehavior="submit"
+          onSubmitEditing={save}
+        />
+      ) : (
+        <Pressable
+          onPress={() => {
+            setMessage(null);
+            setOpen(true);
+          }}
+          hitSlop={8}
+        >
+          <Text style={[styles.addText, { color: theme.orange }]}>Aggiungi spesa</Text>
+        </Pressable>
+      )}
+      {message && <Text style={[styles.addMessage, { color: theme.secondary }]}>{message}</Text>}
+    </View>
+  );
+}
+
+export function DetailSheet({ kind, month, prevMonth, lines, prevLines, theme, onClose, onPick, onToggleForecast, onManageFixed, onAdd }: Props) {
   if (!kind) return null;
 
   const pick = (ls: Line[]) =>
@@ -55,7 +108,8 @@ export function DetailSheet({ kind, month, prevMonth, lines, prevLines, theme, o
   const prevTotal = total(prev);
   const diff = curTotal - prevTotal;
 
-  const section = (m: MonthRef, items: Line[], tot: number) => (
+  const canAdd = kind === 'spent' || kind === 'planned' || kind === 'fixed';
+  const section = (m: MonthRef, items: Line[], tot: number, add = false) => (
     <View style={styles.section}>
       <View style={styles.sectionHead}>
         <Text style={[styles.sectionTitle, { color: theme.text }]}>
@@ -95,6 +149,7 @@ export function DetailSheet({ kind, month, prevMonth, lines, prevLines, theme, o
           </Pressable>
         );
       })}
+      {add && <AddRow kind={kind} theme={theme} onAdd={onAdd} />}
     </View>
   );
 
@@ -104,7 +159,7 @@ export function DetailSheet({ kind, month, prevMonth, lines, prevLines, theme, o
   return (
     // Riquadro che sale dal basso, come "Saldo conto"
     <Modal visible transparent animationType="fade" onRequestClose={onClose}>
-      <View style={styles.screen}>
+      <KeyboardAvoidingView style={styles.screen} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       <Pressable style={styles.backdrop} onPress={onClose} />
       <View style={[styles.card, { backgroundColor: theme.card }]}>
         <View style={styles.bar}>
@@ -121,8 +176,8 @@ export function DetailSheet({ kind, month, prevMonth, lines, prevLines, theme, o
         <Text style={[styles.hint, { color: theme.faint }]}>
           Togli la spunta a una voce per non contarla: resta nella nota, ma esce dai totali e dal saldo.
         </Text>
-        <ScrollView style={styles.list} contentContainerStyle={styles.content}>
-          {section(month, cur, curTotal)}
+        <ScrollView style={styles.list} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+          {section(month, cur, curTotal, canAdd)}
           {section(prevMonth, prev, prevTotal)}
         </ScrollView>
         <View style={styles.buttons}>
@@ -131,7 +186,7 @@ export function DetailSheet({ kind, month, prevMonth, lines, prevLines, theme, o
           </Pressable>
         </View>
       </View>
-      </View>
+      </KeyboardAvoidingView>
     </Modal>
   );
 }
@@ -142,7 +197,11 @@ const styles = StyleSheet.create({
   card: { borderTopLeftRadius: 20, borderTopRightRadius: 20, paddingTop: 22, paddingBottom: 34, maxHeight: '88%' },
   bar: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 20 },
   title: { fontSize: 22, fontWeight: '700' },
-  list: { flexGrow: 0 },
+  list: { flexGrow: 0, flexShrink: 1 },
+  add: { paddingHorizontal: 20, paddingVertical: 10 },
+  addText: { fontSize: 17, fontWeight: '500' },
+  addInput: { fontSize: 17, borderBottomWidth: 1.5, paddingVertical: 6 },
+  addMessage: { fontSize: 14, marginTop: 6 },
   buttons: { flexDirection: 'row', justifyContent: 'flex-end', paddingHorizontal: 20, marginTop: 12 },
   btn: { paddingHorizontal: 18, paddingVertical: 11, borderRadius: 12 },
   btnText: { fontSize: 17, fontWeight: '600', color: '#fff' },

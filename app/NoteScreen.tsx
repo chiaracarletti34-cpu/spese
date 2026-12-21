@@ -26,7 +26,7 @@ import { FixedSheet } from '../components/FixedSheet';
 import { RepeatSheet, type RepeatTarget } from '../components/RepeatSheet';
 import { NO_DAY, REPEAT_OPTIONS, instanceDate, instanceRaw, isStandardRepeat, labelOf, ruleLabel, ymAdd, ymOf, type Unit } from '../lib/recurring';
 import { CalendarSheet } from '../components/CalendarSheet';
-import { DetailSheet, type DetailKind } from '../components/DetailSheet';
+import { DetailSheet, matchesDetail, type DetailKind } from '../components/DetailSheet';
 import { balanceAt, balanceItems, type Movement } from '../lib/balance';
 import { LineRow } from '../components/LineRow';
 import { MonthHeader, type MonthPosition } from '../components/MonthHeader';
@@ -821,6 +821,43 @@ export default function NoteScreen() {
     return sameMonth(m, month) ? null : `Salvata in ${monthName(m.m)}${m.y !== month.y ? ` ${m.y}` : ''}`;
   };
 
+  /**
+   * "Aggiungi spesa" da Speso, Previste o Fisse: la riga finisce nella nota come le altre.
+   * Da Previste nasce prevista, da Fisse si ripete ogni mese (se non scrivo altro). La data scritta vince sempre:
+   * se la voce va da un'altra parte, "message" dice dove.
+   */
+  const addFromDetail = (kind: DetailKind, text: string): { ok: boolean; message: string | null } => {
+    const now = new Date();
+    const p0 = parseLine(text, now, month);
+    if (p0.amountCents === null || (p0.kind !== 'expense' && p0.kind !== 'income')) {
+      return { ok: false, message: 'Scrivi anche la cifra: es. pizza 12,50' };
+    }
+    const p = kind === 'fixed' && !p0.recurring ? { ...p0, recurring: true, every: 1, unit: 'month' as Unit } : p0;
+    const before = new Set(listMonth(month).map((l) => l.id));
+    let date = p.date;
+    if (p.recurring) {
+      date = fixedStartDate(text, p, now, month);
+      const ruleId = createRecurring({ ...p, date }, p.noDate ? NO_DAY : Number(p.date.slice(8, 10)));
+      if (p.time) setRuleReminder(ruleId, JSON.stringify({ time: p.time, alerts: null, v: 2 }));
+    } else {
+      const id = insertLine(p, kind === 'planned' ? 'planned' : statusForNew(p, todayIso()));
+      if (p.time) setLineReminder(id, JSON.stringify({ time: p.time, alerts: null, v: 2 }));
+      sync(id);
+    }
+    refreshFixed();
+    reload();
+    setPrevLines(listMonth(shiftMonth(month, -1)));
+    const added = listMonth(month).filter((l) => !before.has(l.id));
+    if (added.some((l) => matchesDetail(l, kind))) return { ok: true, message: null };
+    if (!added.length) {
+      const m = monthOf(date);
+      return { ok: true, message: `Salvata in ${monthName(m.m)}${m.y !== month.y ? ` ${m.y}` : ''}` };
+    }
+    const l = added[0];
+    const where = l.kind === 'income' ? 'tra le entrate' : l.recurringId !== null ? 'nelle Fisse' : l.status === 'planned' ? 'nelle Previste' : 'in Speso';
+    return { ok: true, message: `Salvata ${where}` };
+  };
+
   const afterAdd = () => {
     setDraft('');
     refreshFixed();
@@ -1258,6 +1295,7 @@ export default function NoteScreen() {
         prevLines={prevLines}
         theme={theme}
         onToggleForecast={toggleForecast}
+        onAdd={addFromDetail}
         onManageFixed={() => {
           // dall'elenco "Fisse" del mese all'elenco di tutte le spese fisse
           setDetail(null);
