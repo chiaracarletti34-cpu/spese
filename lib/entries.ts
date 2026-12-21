@@ -48,3 +48,14 @@ export function fixedStartDate(text: string, p: ParsedLine, today: Date, view: M
   const ym = `${view.y}-${String(view.m).padStart(2, '0')}`;
   return instanceDate(ym, p.noDate ? NO_DAY : Number(p.date.slice(8, 10)));
 }
+
+/**
+ * Data di una spesa aggiunta da "Speso", quindi già fatta: "il 10" scritto il 22 è il 10 di questo mese,
+ * non del prossimo. Se ho scritto il mese ("10 gennaio") o il giorno deve ancora arrivare, resta la data letta.
+ */
+export function spentDate(text: string, p: ParsedLine, today: Date, view: MonthRef): string {
+  const iso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  if (p.recurring || !p.hasExplicitDate || p.date <= iso(today)) return p.date;
+  const here = fixedStartDate(text, { ...p, every: 1, unit: 'month' }, today, view);
+  return here <= iso(today) ? here : p.date;
+}

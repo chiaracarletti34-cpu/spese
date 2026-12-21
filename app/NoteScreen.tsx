@@ -32,7 +32,7 @@ import { LineRow } from '../components/LineRow';
 import { MonthHeader, type MonthPosition } from '../components/MonthHeader';
 import { Toast } from '../components/Toast';
 import { currentMonth, monthEnd, monthOf, sameMonth, shiftMonth, todayIso } from '../lib/dates';
-import { fixedStartDate, reparse, statusAfterEdit, statusForNew } from '../lib/entries';
+import { fixedStartDate, spentDate, reparse, statusAfterEdit, statusForNew } from '../lib/entries';
 import { formatEuro, formatMonth, formatNumber, formatShortDate, monthName } from '../lib/format';
 import { cancelReminder, onReminderOpened, resyncAll, syncReminder } from '../lib/notifications';
 import { rawWithAmount } from '../lib/reminder';
@@ -832,7 +832,12 @@ export default function NoteScreen() {
     if (p0.amountCents === null || (p0.kind !== 'expense' && p0.kind !== 'income')) {
       return { ok: false, message: 'Scrivi anche la cifra: es. pizza 12,50' };
     }
-    const p = kind === 'fixed' && !p0.recurring ? { ...p0, recurring: true, every: 1, unit: 'month' as Unit } : p0;
+    let p = kind === 'fixed' && !p0.recurring ? { ...p0, recurring: true, every: 1, unit: 'month' as Unit } : p0;
+    if (kind === 'spent') {
+      const spentOn = spentDate(text, p, now, month);
+      // testo senza "il 10": la data è salvata a parte, così una modifica successiva non la sposta al mese dopo
+      if (spentOn !== p.date) p = { ...p, date: spentOn, raw: instanceRaw({ ...p, kind: p0.kind, amountCents: p0.amountCents }) };
+    }
     const before = new Set(listMonth(month).map((l) => l.id));
     let date = p.date;
     if (p.recurring) {

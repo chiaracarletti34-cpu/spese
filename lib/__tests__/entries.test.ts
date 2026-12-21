@@ -1,6 +1,6 @@
 import { describe, test, expect } from '@jest/globals';
 import { parseLine } from '../parser';
-import { fixedStartDate, reparse, statusAfterEdit, statusForNew } from '../entries';
+import { fixedStartDate, spentDate, reparse, statusAfterEdit, statusForNew } from '../entries';
 import { monthTotals } from '../totals';
 
 const TODAY = '2026-12-16';
@@ -135,5 +135,22 @@ describe('da quando parte una fissa "ogni mese"', () => {
 
   test('ogni anno: resta la data scritta', () => {
     expect(start('bollo 180 il 15/1 ogni anno', dic)).toBe('2027-01-15');
+  });
+});
+
+describe('spesa aggiunta da "Speso"', () => {
+  const now = new Date(2026, 11, 22);
+  const dic = { y: 2026, m: 12 };
+  const on = (t: string) => spentDate(t, parseLine(t, now, dic), now, dic);
+
+  test('solo il giorno, già passato: questo mese', () => {
+    expect(on('pizza 12 il 10')).toBe('2026-12-10');
+    expect(on('pizza 12 il 22')).toBe('2026-12-22');
+  });
+  test('altrimenti resta la data letta', () => {
+    expect(on('pizza 12')).toBe('2026-12-22');
+    expect(on('cinema 9 il 30')).toBe('2026-12-30');
+    expect(on('cinema 9 10 gennaio')).toBe('2027-01-10');
+    expect(on('cinema 9 domani')).toBe('2026-12-23');
   });
 });
