@@ -4,9 +4,8 @@ import { useEffect, useMemo, useState } from 'react';
 import { useSwipeMonth } from '../lib/useSwipeMonth';
 import { FlatList, Modal, Pressable, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { hasBalance, listMonth, listMovements, projectedFixed, type CalendarItem, type MonthSummary, type RecurringRule } from '../db';
+import { fixedForCalendar, hasBalance, listMonth, listMovements, projectedFixed, type CalendarItem, type MonthSummary, type RecurringRule } from '../db';
 import { balanceAt } from '../lib/balance';
-import { ruleOccurrences } from '../lib/recurring';
 import { monthEnd, shiftMonth, todayIso } from '../lib/dates';
 import { monthBalance, type BalanceLine } from '../lib/monthBalance';
 import { MonthBalanceView, type AccountView } from './MonthBalanceView';
@@ -54,18 +53,21 @@ export function CalendarSheet({ visible, selected, current, summaries, rules, pl
 
   const today = { ...current, d: new Date().getDate() };
 
+  // Fisse lette dal database a ogni apertura: righe già create + mesi futuri non ancora creati.
+  const fixedItems = useMemo(() => {
+    if (!visible) return [];
+    const lastYm = `${years[years.length - 1]}-12`;
+    return [...fixedForCalendar(), ...projectedFixed(lastYm)].filter((f) => f.amountCents !== null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [visible, rules, planned, summaries, years]);
+
   /** Voci di un mese: fisse sul loro giorno (s.d. sul giorno 1), previste sul loro. */
   const dayItems = (mr: MonthRef): DayItem[] => {
     const ym = ymOf(mr);
     const out: DayItem[] = [];
-    // Solo soldi: i promemoria fissi senza cifra non vanno nel calendario.
-    for (const r of rules) {
-      if (r.kind === 'note' || r.amountCents === null) continue;
-      for (const o of ruleOccurrences(r, ym)) {
-        if (o.date.slice(0, 7) !== ym) continue;
-        const d = r.unit !== 'month' ? Number(o.date.slice(8, 10)) : r.day;
-        out.push({ day: d, description: r.description || 'spesa', amountCents: r.amountCents, isEstimate: r.isEstimate, fixed: true, noDate: r.unit === 'month' && r.day === 0 });
-      }
+    // Fisse: le righe salvate (come nelle pagine) + quelle dei mesi non ancora creati. Solo soldi.
+    for (const f of fixedItems) {
+      if (f.ym === ym) out.push({ day: f.noDate ? 0 : f.day, description: f.description, amountCents: f.amountCents, isEstimate: f.isEstimate, fixed: true, noDate: f.noDate });
     }
     for (const p of planned) {
       if (p.ym === ym) out.push({ day: p.day, description: p.description, amountCents: p.amountCents, isEstimate: p.isEstimate, fixed: false, noDate: false });
@@ -76,18 +78,10 @@ export function CalendarSheet({ visible, selected, current, summaries, rules, pl
   // Puntini nella vista anno: giorno → fissa (blu) o prevista (arancione, ha la precedenza).
   const marks = useMemo(() => {
     const map = new Map<string, 'fixed' | 'planned'>();
-    const lastYm = `${years[years.length - 1]}-12`;
-    for (const r of rules) {
-      if (r.kind === 'note' || r.amountCents === null) continue;
-      for (const o of ruleOccurrences(r, lastYm)) {
-        const ym = o.date.slice(0, 7);
-        const d = r.unit === 'month' && r.day === 0 ? 1 : Number(o.date.slice(8, 10));
-        map.set(`${ym}-${String(d).padStart(2, '0')}`, 'fixed');
-      }
-    }
+    for (const f of fixedItems) map.set(`${f.ym}-${String(f.noDate ? 1 : f.day).padStart(2, '0')}`, 'fixed');
     for (const p of planned) map.set(`${p.ym}-${String(p.day).padStart(2, '0')}`, 'planned');
     return map;
-  }, [rules, planned, years]);
+  }, [fixedItems, planned]);
 
   /** Bilancio completo del mese: righe del mese + fisse non ancora create; conto a fine mese se impostato. */
   const fullBalance = (mr: MonthRef) => {

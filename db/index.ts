@@ -3,7 +3,7 @@ import * as SQLite from 'expo-sqlite';
 import type { ParsedLine } from '../lib/parser';
 import { monthBounds } from '../lib/dates';
 import type { Movement } from '../lib/balance';
-import { byDate, instanceDate, instanceRaw, ruleOccurrences, ymOf, type Unit } from '../lib/recurring';
+import { NO_DAY, byDate, instanceDate, instanceRaw, ruleOccurrences, ymOf, type Unit } from '../lib/recurring';
 import type { MonthRef } from '../lib/parser';
 
 /** "planned" = spesa prevista non ancora segnata come fatta; "done" = fatta (o nota). */
@@ -600,18 +600,48 @@ export function removeRecurrence(ruleId: number, keepYm: string, today: string):
  * Fisse dei mesi non ancora creati (le righe si creano solo fino al mese dopo): per il bilancio di fine anno.
  * Importo con segno: spesa positiva, entrata negativa. I promemoria senza cifra non contano.
  */
-export function projectedFixed(upToYm: string): { ym: string; amountCents: number; isEstimate: boolean }[] {
-  const out: { ym: string; amountCents: number; isEstimate: boolean }[] = [];
+export interface FixedItem { ym: string; day: number; description: string; amountCents: number; isEstimate: boolean; noDate: boolean }
+
+export function projectedFixed(upToYm: string): FixedItem[] {
+  const out: FixedItem[] = [];
   for (const r of db.getAllSync<RuleRow>('SELECT * FROM recurring WHERE end_ym IS NULL').map(toRule)) {
     if (r.kind === 'note') continue;
     const done = new Set(
       db.getAllSync<{ ym: string }>('SELECT ym FROM recurring_log WHERE recurring_id = ?', r.id).map((x) => x.ym),
     );
     for (const { key, date } of ruleOccurrences(r, upToYm)) {
-      if (!done.has(key)) out.push({ ym: date.slice(0, 7), amountCents: r.amountCents, isEstimate: r.isEstimate });
+      if (!done.has(key)) {
+        out.push({
+          ym: date.slice(0, 7), day: Number(date.slice(8, 10)), description: r.description || 'spesa',
+          amountCents: r.amountCents, isEstimate: r.isEstimate, noDate: (r.unit ?? 'month') === 'month' && r.day === NO_DAY,
+        });
+      }
     }
   }
   return out;
+}
+
+/**
+ * Righe delle fisse già create (le stesse che si vedono nelle pagine dei mesi), per il calendario.
+ * Così il calendario mostra quello che c'è davvero: se una riga è spostata o cancellata, lo è anche lì.
+ */
+export function fixedForCalendar(): FixedItem[] {
+  return db
+    .getAllSync<{ date: string; description: string; amount_cents: number; is_estimate: number; no_date: number | null }>(
+      `SELECT l.date, l.description, l.amount_cents, l.is_estimate,
+              (r.day = 0 AND (r.unit IS NULL OR r.unit = 'month')) AS no_date
+       FROM lines l LEFT JOIN recurring r ON r.id = l.recurring_id
+       WHERE l.recurring_id IS NOT NULL AND l.kind IN ('expense', 'income') AND l.amount_cents IS NOT NULL
+       ORDER BY l.date, l.id`,
+    )
+    .map((x) => ({
+      ym: x.date.slice(0, 7),
+      day: Number(x.date.slice(8, 10)),
+      description: x.description || 'spesa',
+      amountCents: x.amount_cents,
+      isEstimate: !!x.is_estimate,
+      noDate: x.no_date === 1,
+    }));
 }
 
 /** Ordine scelto a mano: salvo la posizione di ogni riga del mese nell'ordine dato. */
