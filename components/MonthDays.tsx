@@ -76,11 +76,11 @@ export function MonthDays({ month, today, items, totalOut, totalApprox, onOpenBa
 
         <View style={styles.header}>
           <View style={[styles.flex, styles.monthRow]}>
-            <Text style={[styles.month, { color: theme.text }]} numberOfLines={1}>{capital(monthName(month.m))}</Text>
-            {/* frecce accanto al mese: mese prima / mese dopo (si può anche scorrere) */}
+            {/* frecce ai lati del mese: ‹ mese prima, › mese dopo (si può anche scorrere) */}
             <Pressable onPress={onPrev} hitSlop={8}>
               <Text style={[styles.arrow, { color: theme.orange }]}>‹</Text>
             </Pressable>
+            <Text style={[styles.month, { color: theme.text }]} numberOfLines={1}>{capital(monthName(month.m))}</Text>
             <Pressable onPress={onNext} hitSlop={8}>
               <Text style={[styles.arrow, { color: theme.orange }]}>›</Text>
             </Pressable>
