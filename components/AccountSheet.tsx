@@ -2,7 +2,7 @@
 // Semplice: saldo di oggi (tocco sul numero = lo cambio), le spese/entrate che devono ancora arrivare
 // (tocco = non la conto) e il saldo previsto a fine mese.
 import { useEffect, useState } from 'react';
-import { KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
 import type { BalanceValue, Movement } from '../lib/balance';
 import { formatEuro, formatNumber } from '../lib/format';
 import { parseCents } from '../lib/parser';
@@ -27,6 +27,11 @@ interface Props {
   onToggle: (id: number) => void;
   /** Tocco sulla data del saldo: la cambio (il saldo può essere di qualche giorno fa). */
   onPickDate: () => void;
+  /** Interruttori: previste e fisse contano (tutte insieme) nel saldo totale. */
+  countPlanned: boolean;
+  countFixed: boolean;
+  onCountPlanned: (on: boolean) => void;
+  onCountFixed: (on: boolean) => void;
 }
 
 const dm = (iso: string) => `${iso.slice(8, 10)}/${iso.slice(5, 7)}`;
@@ -114,13 +119,24 @@ export function AccountSheet(p: Props) {
         )}
       </View>
 
+      <View style={styles.line}>
+        <Text style={[styles.lineLabel, { color: theme.text }]}>Previste</Text>
+        <Switch value={p.countPlanned} onValueChange={p.onCountPlanned} />
+      </View>
+      <View style={styles.line}>
+        <Text style={[styles.lineLabel, { color: theme.text }]}>Fisse</Text>
+        <Switch value={p.countFixed} onValueChange={p.onCountFixed} />
+      </View>
+
       <ScrollView style={styles.list}>
         {coming.map((m) => {
-          const on = m.inForecast !== false;
+          // interruttore spento: la voce resta visibile ma sbiadita e non conta
+          const off = m.fixed ? !p.countFixed : m.status === 'planned' && !p.countPlanned;
+          const on = m.inForecast !== false && !off;
           const income = m.amountCents < 0;
           return (
             // Come in "Da spendere": casella spuntata = la conto; tocco sulla casella o sulla voce = non la conto / la riconto
-            <Pressable key={m.id} onPress={() => p.onToggle(m.id)} style={[styles.line, styles.mRowFull, !on && styles.dim]}>
+            <Pressable key={m.id} disabled={off} onPress={() => p.onToggle(m.id)} style={[styles.line, styles.mRowFull, !on && styles.dim]}>
               <View style={[styles.check, { borderColor: theme.orange }, on && { backgroundColor: theme.orange }]}>
                 {on && <Text style={styles.checkMark}>✓</Text>}
               </View>

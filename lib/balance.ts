@@ -10,6 +10,7 @@ export interface Movement {
   range?: [number, number] | null; // "10-20": estremi positivi
   inForecast?: boolean;            // false = prevista tolta dalla previsione
   description?: string;
+  fixed?: boolean;                 // riga di una spesa fissa
 }
 
 export interface BalanceValue {

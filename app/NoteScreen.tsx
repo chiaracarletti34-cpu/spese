@@ -9,7 +9,7 @@ import { StatusBar } from 'expo-status-bar';
 import * as Clipboard from 'expo-clipboard';
 import {
   createRecurring, plannedForCalendar, setPositions, removeRecurrence, resumeRecurring, setDate, plannedFromIds, type CalendarItem, settleFixed, deleteBalances, deleteLine, ensureRecurring, listRecurring, stopRecurring, updateRecurring,
-  type RecurringRule, getLine, getRuleReminder, plannedOfRule, upcomingPlanned, setCheckbox, settlePlanned, setLineReminder, setRuleReminder, getTagColors, hasBalance, insertBalance, setInForecast, setTagColor, insertLine, listMonth, listMovements, monthSummaries, restoreLine, setExactAmount, setStatus,
+  type RecurringRule, getSetting, setSetting, getLine, getRuleReminder, plannedOfRule, upcomingPlanned, setCheckbox, settlePlanned, setLineReminder, setRuleReminder, getTagColors, hasBalance, insertBalance, setInForecast, setTagColor, insertLine, listMonth, listMovements, monthSummaries, restoreLine, setExactAmount, setStatus,
   updateLine, type Line, type MonthSummary, setLineStyle, setRuleSchedule, nextDateOfRule,
 } from '../db';
 import { AccountSheet } from '../components/AccountSheet';
@@ -1028,10 +1028,17 @@ export default function NoteScreen() {
     () => balanceAt(movements, today, false),
     [movements, today],
   );
-  const balanceEnd = useMemo(
-    () => balanceAt(movements, monthEnd(month), true),
-    [movements, month],
-  );
+  // Interruttori in Saldo conto: previste e fisse contano nel saldo totale (salvati).
+  const [countPlanned, setCountPlanned] = useState(() => getSetting('countPlanned') !== '0');
+  const [countFixed, setCountFixed] = useState(() => getSetting('countFixed') !== '0');
+  const balanceEnd = useMemo(() => {
+    const off = new Set<number>();
+    for (const m of movements) {
+      if (m.kind === 'balance') continue;
+      if (m.fixed ? !countFixed : m.status === 'planned' && !countPlanned) off.add(m.id);
+    }
+    return balanceAt(movements, monthEnd(month), true, off);
+  }, [movements, month, countPlanned, countFixed]);
   // Com'è calcolato il saldo a fine mese: saldo impostato + movimenti dopo (anche quelli tolti)
   const breakdown = useMemo(() => balanceItems(movements, monthEnd(month)), [movements, month]);
 
@@ -1366,6 +1373,16 @@ export default function NoteScreen() {
         todayValue={position === 'current' ? balanceNow : null}
         endValue={balanceEnd}
         endLabel={`Saldo a fine ${monthName(month.m)}`}
+        countPlanned={countPlanned}
+        countFixed={countFixed}
+        onCountPlanned={(on) => {
+          setCountPlanned(on);
+          setSetting('countPlanned', on ? '1' : '0');
+        }}
+        onCountFixed={(on) => {
+          setCountFixed(on);
+          setSetting('countFixed', on ? '1' : '0');
+        }}
         onPickDate={() => {
           const a = breakdown.anchor;
           if (!a) return;

@@ -259,9 +259,9 @@ export function listMovements(): Movement[] {
   return db
     .getAllSync<{
       id: number; kind: string; amount_cents: number; date: string; status: string; is_estimate: number;
-      range_lo: number | null; range_hi: number | null; in_forecast: number; description: string;
+      range_lo: number | null; range_hi: number | null; in_forecast: number; description: string; recurring_id: number | null;
     }>(
-      `SELECT id, kind, amount_cents, date, status, is_estimate, range_lo, range_hi, in_forecast, description FROM lines
+      `SELECT id, kind, amount_cents, date, status, is_estimate, range_lo, range_hi, in_forecast, description, recurring_id FROM lines
        WHERE kind IN ('expense', 'income', 'balance') AND amount_cents IS NOT NULL`,
     )
     .map((r) => ({
@@ -274,6 +274,7 @@ export function listMovements(): Movement[] {
       range: r.range_lo !== null && r.range_hi !== null ? [r.range_lo, r.range_hi] as [number, number] : null,
       inForecast: r.in_forecast !== 0,
       description: r.description,
+      fixed: r.recurring_id !== null,
     }));
 }
 
