@@ -713,6 +713,68 @@ export function setRuleSchedule(ruleId: number, unit: Unit, every: number, ancho
   return gone;
 }
 
+/** Fotografia di una fissa (regola, righe, mesi creati): la funzione restituita la rimette com'era ("Annulla"). */
+export function snapshotRule(ruleId: number): () => void {
+  type Any = Record<string, string | number | null>;
+  const tables: [string, Any[]][] = [
+    ['recurring', db.getAllSync<Any>('SELECT * FROM recurring WHERE id = ?', ruleId)],
+    ['lines', db.getAllSync<Any>('SELECT * FROM lines WHERE recurring_id = ?', ruleId)],
+    ['recurring_log', db.getAllSync<Any>('SELECT * FROM recurring_log WHERE recurring_id = ?', ruleId)],
+  ];
+  return () =>
+    db.withTransactionSync(() => {
+      db.runSync('DELETE FROM lines WHERE recurring_id = ?', ruleId);
+      db.runSync('DELETE FROM recurring_log WHERE recurring_id = ?', ruleId);
+      db.runSync('DELETE FROM recurring WHERE id = ?', ruleId);
+      for (const [table, rows] of tables) {
+        for (const r of rows) {
+          const cols = Object.keys(r);
+          db.runSync(`INSERT INTO ${table} (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`, cols.map((c) => r[c]));
+        }
+      }
+    });
+}
+
+/**
+ * La data di una riga fissa spostata in un mese prima ("in realtà è dal 10 ottobre"): la fissa parte da lì.
+ * Le righe dei mesi già creati restano nel loro mese; quelle che mancano le crea ensureRecurring.
+ * Se con la nuova partenza un mese (o un giorno) non tocca più, la sua riga se ne va. Restituisce le righe tolte.
+ */
+export function startRuleFrom(ruleId: number, lineId: number, date: string, today: string): Line[] {
+  const row = db.getFirstSync<RuleRow>('SELECT * FROM recurring WHERE id = ?', ruleId);
+  if (!row) return [];
+  const { unit = 'month', every } = toRule(row);
+  const day = Number(date.slice(8, 10));
+  const keyOf = (iso: string) => (byDate(unit) ? iso : ymOf(iso));
+  const rows = db.getAllSync<Row>('SELECT * FROM lines WHERE recurring_id = ? ORDER BY date, id', ruleId).map(toLine);
+  const last = rows.reduce((m, l) => (l.date > m ? l.date : m), date);
+  const due = new Map(ruleOccurrences({ unit, startYm: ymOf(date), startDate: date, every, day }, ymOf(last)).map((o) => [o.key, o.date]));
+  const taken = new Set<string>();
+  const gone: Line[] = [];
+  const place = (l: Line, iso: string) => {
+    taken.add(keyOf(iso));
+    if (iso !== l.date) db.runSync('UPDATE lines SET date = ?, status = ? WHERE id = ?', iso, iso > today ? 'planned' : 'done', l.id);
+  };
+  db.withTransactionSync(() => {
+    // la riga toccata per ultima: se il suo mese non tocca più, prende il posto della prima
+    const ordered = [...rows.filter((l) => l.id !== lineId), ...rows.filter((l) => l.id === lineId)];
+    for (const l of ordered) {
+      if (byDate(unit) ? l.date < date : ymOf(l.date) < ymOf(date)) continue; // prima della partenza: resta
+      const key = keyOf(l.date);
+      if (due.has(key) && !taken.has(key)) {
+        // stesso mese: il giorno cambia solo per la riga toccata e per quella del mese di partenza
+        place(l, l.id === lineId || key === keyOf(date) ? due.get(key)! : l.date);
+      } else if (l.id === lineId && !taken.has(keyOf(date))) {
+        place(l, date);
+      } else {
+        db.runSync('DELETE FROM lines WHERE id = ?', l.id);
+        gone.push(l);
+      }
+    }
+  });
+  return [...gone, ...setRuleSchedule(ruleId, unit, every, date, today)];
+}
+
 /** Data della prossima riga ancora da pagare di una fissa (da oggi in poi), o null. */
 export function nextDateOfRule(ruleId: number, today: string): string | null {
   return db.getFirstSync<{ date: string }>(

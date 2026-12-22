@@ -10,7 +10,7 @@ import * as Clipboard from 'expo-clipboard';
 import {
   createRecurring, plannedForCalendar, setPositions, removeRecurrence, resumeRecurring, setDate, plannedFromIds, type CalendarItem, settleFixed, deleteBalances, deleteLine, ensureRecurring, listRecurring, stopRecurring, updateRecurring,
   type RecurringRule, getSetting, setSetting, getLine, getRuleReminder, plannedOfRule, upcomingPlanned, setCheckbox, settlePlanned, setLineReminder, setRuleReminder, getTagColors, hasBalance, insertBalance, setInForecast, setTagColor, insertLine, listMonth, listMovements, monthSummaries, restoreLine, setExactAmount, setStatus,
-  updateLine, type Line, type MonthSummary, setLineStyle, setRuleSchedule, nextDateOfRule,
+  updateLine, type Line, type MonthSummary, setLineStyle, setRuleSchedule, nextDateOfRule, snapshotRule, startRuleFrom,
 } from '../db';
 import { AccountSheet } from '../components/AccountSheet';
 import { NotificationsSheet } from '../components/NotificationsSheet';
@@ -525,7 +525,7 @@ export default function NoteScreen() {
       return;
     }
     if (pick.mode === 'date') {
-      // tocco sulla data: cambia solo questa riga (anche se è una fissa)
+      // tocco sulla data: cambia solo questa riga; una fissa portata in un mese prima invece parte da lì
       changeDate(l, dateText);
       return;
     }
@@ -970,6 +970,14 @@ export default function NoteScreen() {
       showToast({ message: `Ora è fissa: ${p.description || 'spesa'}, ${ruleLabel(day, p.every, ymOf(rp.date), p.unit, rp.date)}` });
       return;
     }
+    // Fissa con una data di un mese prima scritta nel testo: il testo nuovo resta qui, la fissa parte da quella data
+    const undoFixed = line.recurringId !== null ? snapshotRule(line.recurringId) : undefined;
+    if (p.hasExplicitDate && movesFixedBack(line, p.date) && p.kind !== 'balance') {
+      const raw = instanceRaw({ ...p, kind: p.kind, amountCents: p.amountCents ?? 0 });
+      updateLine(line.id, { ...p, date: line.date, raw }, line.status);
+      startFixedFrom(line, p.date, undoFixed);
+      return;
+    }
     updateLine(line.id, p, statusAfterEdit(line, p, todayIso()));
     if (p.time) {
       // ora scritta nel testo: la tengo per gli avvisi (gli avvisi scelti restano)
@@ -979,6 +987,40 @@ export default function NoteScreen() {
     reload();
     sync(line.id);
     notifyIfMoved(p.date, undoEdit(line));
+  };
+
+  /** Vero se la data porta una fissa in un mese prima di quello della riga (o prima di quando è partita). */
+  const movesFixedBack = (line: Line, date: string): boolean => {
+    const rule = line.recurringId !== null ? listRecurring().find((r) => r.id === line.recurringId) : undefined;
+    return !!rule && (ymOf(date) < ymOf(line.date) || ymOf(date) < rule.startYm);
+  };
+
+  /** "In realtà è dal 10 ottobre": la fissa parte da quella data e compare in tutti i mesi dopo. */
+  const startFixedFrom = (line: Line, date: string, undo?: () => void): boolean => {
+    if (line.recurringId === null || !movesFixedBack(line, date)) return false;
+    const ruleId = line.recurringId;
+    const restore = undo ?? snapshotRule(ruleId);
+    startRuleFrom(ruleId, line.id, date, todayIso()).forEach((l) => cancelReminder(l));
+    refreshFixed();
+    reload();
+    const m = monthOf(date);
+    showToast({
+      message: `${line.description || 'Fissa'}: dal ${Number(date.slice(8, 10))} ${monthName(m.m)} ${m.y}, in tutti i mesi dopo`,
+      actionLabel: 'Annulla',
+      onAction: () => {
+        const planned = () => plannedOfRule(ruleId, todayIso());
+        planned().forEach((id) => {
+          const l = getLine(id);
+          if (l) cancelReminder(l);
+        });
+        restore();
+        planned().forEach((id) => sync(id));
+        setRules(listRecurring());
+        reload();
+        setToast(null);
+      },
+    });
+    return true;
   };
 
   /** Pallino: la prevista diventa fatta (con possibilità di annullare). */
@@ -1008,6 +1050,7 @@ export default function NoteScreen() {
       showToast({ message: 'Data non valida: es. 25/12 · il 20 · domani' });
       return;
     }
+    if (startFixedFrom(line, probe.date)) return;
     const today = todayIso();
     const future = probe.date > today;
     // Fissa: futura = da pagare, passata = pagata. Altre: futura = prevista, altrimenti resta com'era.

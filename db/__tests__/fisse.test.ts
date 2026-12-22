@@ -1,0 +1,132 @@
+// Le fisse su un database vero (SQLite in memoria), con le stesse funzioni dell'app.
+import { beforeEach, describe, expect, jest, test } from '@jest/globals';
+
+jest.mock('expo-sqlite', () => {
+  const { DatabaseSync } = require('node:sqlite');
+  const open = () => {
+    const d = new DatabaseSync(':memory:');
+    const args = (a: unknown[]) => (a.length === 1 && Array.isArray(a[0]) ? a[0] : a);
+    return {
+      execSync: (s: string) => d.exec(s),
+      runSync: (s: string, ...a: unknown[]) => ({ lastInsertRowId: Number(d.prepare(s).run(...args(a)).lastInsertRowid) }),
+      getAllSync: (s: string, ...a: unknown[]) => d.prepare(s).all(...args(a)),
+      getFirstSync: (s: string, ...a: unknown[]) => d.prepare(s).get(...args(a)) ?? null,
+      withTransactionSync: (f: () => void) => {
+        d.exec('BEGIN');
+        try {
+          f();
+          d.exec('COMMIT');
+        } catch (e) {
+          d.exec('ROLLBACK');
+          throw e;
+        }
+      },
+    };
+  };
+  return { openDatabaseSync: open };
+});
+
+import * as db from '../index';
+import { fixedStartDate } from '../../lib/entries';
+import { parseLine, type MonthRef } from '../../lib/parser';
+
+const TODAY = '2026-12-22';
+const NOW = new Date(2026, 11, 22);
+let ruleId = 0;
+
+const write = (text: string, view: MonthRef) => {
+  const p = parseLine(text, NOW, view);
+  ruleId = db.createRecurring({ ...p, date: fixedStartDate(text, p, NOW, view) }, Number(p.date.slice(8, 10)));
+  refresh('2027-04');
+};
+const refresh = (upTo: string) => {
+  db.ensureRecurring(upTo);
+  db.settleFixed(TODAY);
+};
+/** Le date che si vedono nelle pagine, da gennaio 2026 ad aprile 2027. */
+const pages = () =>
+  Array.from({ length: 16 }, (_, i) => ({ y: 2026 + Math.floor(i / 12), m: (i % 12) + 1 }))
+    .flatMap((m) => db.listMonth(m))
+    .filter((l) => l.recurringId === ruleId)
+    .map((l) => l.date);
+const rowOf = (ym: string) => {
+  const l = db.listMonth({ y: Number(ym.slice(0, 4)), m: Number(ym.slice(5)) }).find((x) => x.recurringId === ruleId);
+  if (!l) throw new Error(`nessuna riga in ${ym}`);
+  return l;
+};
+const startFrom = (ym: string, date: string) => {
+  db.startRuleFrom(ruleId, rowOf(ym).id, date, TODAY);
+  refresh('2027-04');
+};
+const tail = ['2026-11-10', '2026-12-10', '2027-01-10', '2027-02-10', '2027-03-10', '2027-04-10'];
+
+let ready = false;
+beforeEach(() => {
+  if (!ready) db.initDb();
+  ready = true;
+});
+
+describe('sposto indietro la data di una fissa: parte da lì', () => {
+  test('scritta a dicembre, in realtà dal 10 ottobre: ottobre e tutti i mesi dopo', () => {
+    write('palestra 29 euro il 10 di ogni mese', { y: 2026, m: 12 });
+    expect(pages()).toEqual(tail.slice(1));
+    startFrom('2026-12', '2026-10-10');
+    expect(pages()).toEqual(['2026-10-10', ...tail]);
+    // passate = già spese, future = da pagare
+    expect(rowOf('2026-11').status).toBe('done');
+    expect(rowOf('2027-01').status).toBe('planned');
+    // il calendario legge le stesse righe
+    expect(db.listRecurring().find((r) => r.id === ruleId)).toMatchObject({ startYm: '2026-10', day: 10 });
+  });
+
+  test('anche toccando la riga di un mese futuro', () => {
+    write('palestra 29 euro il 10 di ogni mese', { y: 2026, m: 12 });
+    startFrom('2027-02', '2026-10-10');
+    expect(pages()).toEqual(['2026-10-10', ...tail]);
+  });
+
+  test('anche verso l\'anno prima e con un altro giorno', () => {
+    write('palestra 29 euro il 10 di ogni mese', { y: 2027, m: 2 });
+    startFrom('2027-02', '2026-11-05');
+    expect(pages()).toEqual(['2026-11-05', '2026-12-05', '2027-01-05', '2027-02-05', '2027-03-05', '2027-04-05']);
+  });
+
+  test('se i mesi prima ci sono già, niente doppioni', () => {
+    write('palestra 29 euro il 10 di ogni mese', { y: 2026, m: 9 });
+    startFrom('2026-12', '2026-10-12');
+    const p = pages();
+    expect(new Set(p.map((d) => d.slice(0, 7))).size).toBe(p.length);
+    expect(p.slice(0, 2)).toEqual(['2026-09-10', '2026-10-12']);
+  });
+
+  test('riga già spostata con la versione di prima: riscegliendo la data si sistema', () => {
+    write('palestra 29 euro il 10 di ogni mese', { y: 2026, m: 12 });
+    const l = rowOf('2026-12');
+    db.setDate(l.id, '2026-10-10', 'done', l.raw);
+    expect(pages()).toEqual(['2026-10-10', ...tail.slice(2)]);
+    startFrom('2026-10', '2026-10-10');
+    expect(pages()).toEqual(['2026-10-10', ...tail]);
+  });
+
+  test('ogni 3 mesi e ogni settimana: conta dalla nuova data', () => {
+    write('condominio 150 il 10 dicembre ogni 3 mesi', { y: 2026, m: 12 });
+    startFrom('2026-12', '2026-10-10');
+    expect(pages()).toEqual(['2026-10-10', '2027-01-10', '2027-04-10']);
+
+    write('pulizie 20 il 10 dicembre ogni settimana', { y: 2026, m: 12 });
+    startFrom('2026-12', '2026-11-27');
+    const p = pages();
+    expect(p.slice(0, 5)).toEqual(['2026-11-27', '2026-12-04', '2026-12-11', '2026-12-18', '2026-12-25']);
+    expect(new Set(p).size).toBe(p.length);
+  });
+
+  test('Annulla rimette tutto com\'era', () => {
+    write('palestra 29 euro il 10 di ogni mese', { y: 2026, m: 12 });
+    const before = pages();
+    const undo = db.snapshotRule(ruleId);
+    startFrom('2026-12', '2026-10-10');
+    undo();
+    refresh('2027-04');
+    expect(pages()).toEqual(before);
+  });
+});
