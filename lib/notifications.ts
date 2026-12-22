@@ -56,7 +56,16 @@ export type SyncResult = 'scheduled' | 'none' | 'denied';
  * Allinea la notifica di una riga al suo stato attuale: cancella la vecchia e, se serve, ne programma una nuova.
  * Da chiamare dopo ogni inserimento, modifica, "fatta" o ripristino.
  */
-export async function syncReminder(lineId: number): Promise<SyncResult> {
+let queue: Promise<unknown> = Promise.resolve();
+
+/** Una riga alla volta: due richieste insieme sulla stessa riga programmerebbero l'avviso due volte. */
+export function syncReminder(lineId: number): Promise<SyncResult> {
+  const run = queue.then(() => syncOne(lineId));
+  queue = run.catch(() => {});
+  return run;
+}
+
+async function syncOne(lineId: number): Promise<SyncResult> {
   const line = getLine(lineId);
   if (!line) return 'none';
   await cancel(line.notificationId);
@@ -95,6 +104,11 @@ export async function syncReminder(lineId: number): Promise<SyncResult> {
         ...(Platform.OS === 'android' ? { channelId: CHANNEL } : {}),
       },
     }));
+  }
+  if (!getLine(line.id)) {
+    // cancellata nel frattempo: niente avvisi per una riga che non c'è più
+    await cancel(ids.join(','));
+    return 'none';
   }
   setNotificationId(line.id, ids.join(','));
   return 'scheduled';

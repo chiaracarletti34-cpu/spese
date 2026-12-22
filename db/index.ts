@@ -462,7 +462,7 @@ export function ensureRecurring(upTo: string): number[] {
           instanceRaw(r), r.kind, r.description, r.kind === 'note' ? null : r.amountCents, r.isEstimate ? 1 : 0,
           r.rangeCents?.[0] ?? null, r.rangeCents?.[1] ?? null, date, r.tag, now, r.id,
         );
-        db.runSync('INSERT INTO recurring_log (recurring_id, ym) VALUES (?, ?)', r.id, key);
+        db.runSync('INSERT OR IGNORE INTO recurring_log (recurring_id, ym) VALUES (?, ?)', r.id, key);
         created.push(res.lastInsertRowId);
       }
     }
@@ -723,9 +723,9 @@ export function setRuleSchedule(ruleId: number, unit: Unit, every: number, ancho
     // le righe rimaste (già pagate o di oggi) contano come già create: sia il mese sia il giorno
     // (mensile: il mese conta come fatto se la riga rimasta non è prima della data scelta in quello stesso mese)
     for (const r of db.getAllSync<{ date: string }>('SELECT date FROM lines WHERE recurring_id = ?', ruleId)) {
-      if (byDate(unit)) db.runSync('INSERT INTO recurring_log (recurring_id, ym) VALUES (?, ?)', ruleId, r.date);
+      if (byDate(unit)) db.runSync('INSERT OR IGNORE INTO recurring_log (recurring_id, ym) VALUES (?, ?)', ruleId, r.date);
       else if (!(r.date.slice(0, 7) === anchor.slice(0, 7) && r.date < anchor)) {
-        db.runSync('INSERT INTO recurring_log (recurring_id, ym) VALUES (?, ?)', ruleId, r.date.slice(0, 7));
+        db.runSync('INSERT OR IGNORE INTO recurring_log (recurring_id, ym) VALUES (?, ?)', ruleId, r.date.slice(0, 7));
       }
     }
   });
@@ -826,7 +826,7 @@ export function startRuleFrom(ruleId: number, lineId: number, date: string, toda
       ymOf(date), date, byDate(unit) ? 1 : 0, day, ruleId);
     // creati = solo i mesi che hanno ancora una riga: gli altri tornano
     db.runSync('DELETE FROM recurring_log WHERE recurring_id = ?', ruleId);
-    for (const key of taken) db.runSync('INSERT INTO recurring_log (recurring_id, ym) VALUES (?, ?)', ruleId, key);
+    for (const key of taken) db.runSync('INSERT OR IGNORE INTO recurring_log (recurring_id, ym) VALUES (?, ?)', ruleId, key);
   });
   return gone;
 }

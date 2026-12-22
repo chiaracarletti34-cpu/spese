@@ -344,3 +344,10 @@ describe('mai due volte la stessa fissa nello stesso mese', () => {
     expect(all('corso').filter((d) => d.startsWith('2026-12'))).toHaveLength(2);
   });
 });
+
+test('cambio frequenza con due righe nello stesso mese: nessun errore', () => {
+  write('scherma 29 euro 10 ottobre ogni mese', { y: 2026, m: 10 });
+  const oct = rowOf('2026-10');
+  db.setDate(oct.id, '2026-11-20', 'done', oct.raw);
+  expect(() => db.setRuleSchedule(ruleId, 'month', 2, '2026-12-10', TODAY)).not.toThrow();
+});
