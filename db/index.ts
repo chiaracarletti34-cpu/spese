@@ -1,7 +1,7 @@
 // Schema e query. Tutto locale, nessun server.
 import * as SQLite from 'expo-sqlite';
 import type { ParsedLine } from '../lib/parser';
-import { monthBounds } from '../lib/dates';
+import { monthBounds, todayIso } from '../lib/dates';
 import type { Movement } from '../lib/balance';
 import { NO_DAY, byDate, instanceDate, instanceRaw, ruleOccurrences, ymOf, type Unit } from '../lib/recurring';
 import type { MonthRef } from '../lib/parser';
@@ -407,7 +407,7 @@ export function listRecurring(): RecurringRule[] {
 }
 
 /** Nuova spesa fissa: il giorno e il primo mese vengono dalla data letta ("il 5" → prossimo 5). */
-export function createRecurring(p: ParsedLine, dayOverride?: number): number {
+export function createRecurring(p: ParsedLine, dayOverride?: number, today = todayIso()): number {
   const res = db.runSync(
     `INSERT INTO recurring (raw, kind, description, amount_cents, is_estimate, range_lo, range_hi, tag, day, start_ym, every, created_at, unit, start_date)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -415,7 +415,31 @@ export function createRecurring(p: ParsedLine, dayOverride?: number): number {
     p.rangeCents?.[0] ?? null, p.rangeCents?.[1] ?? null, p.tag, dayOverride ?? Number(p.date.slice(8, 10)), ymOf(p.date),
     p.every, new Date().toISOString(), byDate(p.unit) ? p.unit : 'month', p.date,
   );
-  return res.lastInsertRowId;
+  const id = res.lastInsertRowId;
+  // C'era già la stessa fissa: diventano una sola, che segue la data appena scritta
+  if (twinsOf(id).length) dropped.push(...startRuleFrom(id, -1, p.date, today, dayOverride));
+  return id;
+}
+
+const sameName = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+
+/** Altre fisse uguali a questa (nome, importo e frequenza), attive o ferme: sono la stessa spesa scritta due volte. */
+export function twinsOf(ruleId: number): number[] {
+  const all = db.getAllSync<RuleRow>('SELECT * FROM recurring').map(toRule);
+  const me = all.find((r) => r.id === ruleId);
+  if (!me || !me.description.trim()) return [];
+  return all
+    .filter((r) => r.id !== ruleId && r.kind === me.kind && r.amountCents === me.amountCents && r.every === me.every
+      && (r.unit ?? 'month') === (me.unit ?? 'month') && sameName(r.description, me.description))
+    .map((r) => r.id);
+}
+
+/** Righe doppie tolte creando una fissa che c'era già: da qui si annullano le loro notifiche. */
+let dropped: Line[] = [];
+export function takeDropped(): Line[] {
+  const out = dropped;
+  dropped = [];
+  return out;
 }
 
 /**
@@ -722,19 +746,22 @@ export function hasDeletedAfter(ruleId: number, date: string): boolean {
   return created.length > left.length;
 }
 
-/** Fotografia di una fissa (regola, righe, mesi creati): la funzione restituita la rimette com'era ("Annulla"). */
+/** Fotografia di una fissa e delle sue doppie (regola, righe, mesi creati): la funzione restituita la rimette com'era ("Annulla"). */
 export function snapshotRule(ruleId: number): () => void {
+  const ids = [ruleId, ...twinsOf(ruleId)];
   type Any = Record<string, string | number | null>;
   const tables: [string, Any[]][] = [
-    ['recurring', db.getAllSync<Any>('SELECT * FROM recurring WHERE id = ?', ruleId)],
-    ['lines', db.getAllSync<Any>('SELECT * FROM lines WHERE recurring_id = ?', ruleId)],
-    ['recurring_log', db.getAllSync<Any>('SELECT * FROM recurring_log WHERE recurring_id = ?', ruleId)],
+    ['recurring', ids.flatMap((id) => db.getAllSync<Any>('SELECT * FROM recurring WHERE id = ?', id))],
+    ['lines', ids.flatMap((id) => db.getAllSync<Any>('SELECT * FROM lines WHERE recurring_id = ?', id))],
+    ['recurring_log', ids.flatMap((id) => db.getAllSync<Any>('SELECT * FROM recurring_log WHERE recurring_id = ?', id))],
   ];
   return () =>
     db.withTransactionSync(() => {
-      db.runSync('DELETE FROM lines WHERE recurring_id = ?', ruleId);
-      db.runSync('DELETE FROM recurring_log WHERE recurring_id = ?', ruleId);
-      db.runSync('DELETE FROM recurring WHERE id = ?', ruleId);
+      for (const id of ids) {
+        db.runSync('DELETE FROM lines WHERE recurring_id = ?', id);
+        db.runSync('DELETE FROM recurring_log WHERE recurring_id = ?', id);
+        db.runSync('DELETE FROM recurring WHERE id = ?', id);
+      }
       for (const [table, rows] of tables) {
         for (const r of rows) {
           const cols = Object.keys(r);
@@ -750,17 +777,27 @@ export function snapshotRule(ruleId: number): () => void {
  * anche perché cancellate, le ricrea ensureRecurring.
  * Se con la nuova partenza un mese (o un giorno) non tocca più, la sua riga se ne va. Restituisce le righe tolte.
  * Se la fissa era ferma riparte, e ricompare anche nei mesi dopo.
+ * Mai due righe nello stesso mese: se la stessa fissa era scritta due volte, diventa una sola.
  */
-export function startRuleFrom(ruleId: number, lineId: number, date: string, today: string): Line[] {
+export function startRuleFrom(ruleId: number, lineId: number, date: string, today: string, day = Number(date.slice(8, 10))): Line[] {
   const row = db.getFirstSync<RuleRow>('SELECT * FROM recurring WHERE id = ?', ruleId);
   if (!row) return [];
   const { unit = 'month', every } = toRule(row);
-  const day = Number(date.slice(8, 10));
+  const twins = twinsOf(ruleId);
+  db.withTransactionSync(() => {
+    for (const t of twins) {
+      db.runSync('UPDATE lines SET recurring_id = ? WHERE recurring_id = ?', ruleId, t);
+      db.runSync('UPDATE recurring SET reminder = COALESCE(reminder, (SELECT reminder FROM recurring WHERE id = ?)) WHERE id = ?', t, ruleId);
+      db.runSync('DELETE FROM recurring_log WHERE recurring_id = ?', t);
+      db.runSync('DELETE FROM recurring WHERE id = ?', t);
+    }
+  });
   const keyOf = (iso: string) => (byDate(unit) ? iso : ymOf(iso));
   const rows = db.getAllSync<Row>('SELECT * FROM lines WHERE recurring_id = ? ORDER BY date, id', ruleId).map(toLine);
   const last = rows.reduce((m, l) => (l.date > m ? l.date : m), date);
   const due = new Map(ruleOccurrences({ unit, startYm: ymOf(date), startDate: date, every, day }, ymOf(last)).map((o) => [o.key, o.date]));
   const taken = new Set<string>();
+  const earlier = new Set<string>(); // mesi prima della partenza, già con la loro riga
   const gone: Line[] = [];
   const place = (l: Line, iso: string) => {
     taken.add(keyOf(iso));
@@ -771,8 +808,11 @@ export function startRuleFrom(ruleId: number, lineId: number, date: string, toda
     // la riga toccata per ultima: se il suo mese non tocca più, prende il posto della prima
     const ordered = [...rows.filter((l) => l.id !== lineId), ...rows.filter((l) => l.id === lineId)];
     for (const l of ordered) {
-      if (l.id !== lineId && (byDate(unit) ? l.date < date : ymOf(l.date) < ymOf(date))) continue; // prima della partenza: resta
       const key = keyOf(l.date);
+      if (l.id !== lineId && key < keyOf(date) && !earlier.has(key)) {
+        earlier.add(key); // prima della partenza: resta
+        continue;
+      }
       if (due.has(key) && !taken.has(key)) {
         place(l, due.get(key)!);
       } else if (l.id === lineId && !taken.has(keyOf(date))) {

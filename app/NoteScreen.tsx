@@ -10,7 +10,7 @@ import * as Clipboard from 'expo-clipboard';
 import {
   createRecurring, plannedForCalendar, setPositions, removeRecurrence, setDate, plannedFromIds, type CalendarItem, settleFixed, deleteBalances, deleteLine, ensureRecurring, listRecurring, stopRecurring, updateRecurring,
   type RecurringRule, getSetting, setSetting, getLine, getRuleReminder, plannedOfRule, upcomingPlanned, setCheckbox, settlePlanned, setLineReminder, setRuleReminder, getTagColors, hasBalance, insertBalance, setInForecast, setTagColor, insertLine, listMonth, listMovements, monthSummaries, restoreLine, setExactAmount, setStatus,
-  updateLine, type Line, type MonthSummary, setLineStyle, setRuleSchedule, nextDateOfRule, hasDeletedAfter, ruleDay, snapshotRule, startRuleFrom,
+  updateLine, type Line, type MonthSummary, setLineStyle, setRuleSchedule, nextDateOfRule, hasDeletedAfter, ruleDay, takeDropped, twinsOf, snapshotRule, startRuleFrom,
 } from '../db';
 import { AccountSheet } from '../components/AccountSheet';
 import { NotificationsSheet } from '../components/NotificationsSheet';
@@ -131,6 +131,7 @@ export default function NoteScreen() {
   const refreshFixed = useCallback(() => {
     const ym = `${month.y}-${String(month.m).padStart(2, '0')}`;
     const next = ymAdd(ymOf(todayIso()), 1);
+    takeDropped().forEach((l) => cancelReminder(l)); // righe doppie tolte: via anche le notifiche
     const ids = ensureRecurring(ym > next ? ym : next);
     ids.forEach((id) => sync(id));
     setRules(listRecurring());
@@ -800,8 +801,11 @@ export default function NoteScreen() {
       // Le altre frequenze (es. "il 15/1 ogni anno") partono dalla data scritta.
       const day = p.noDate ? NO_DAY : Number(p.date.slice(8, 10));
       const rp = { ...p, date: fixedStartDate(text, p, new Date(), month) };
+      const rulesBefore = listRecurring().length;
       const ruleId = createRecurring(rp, day);
+      const createdOver = listRecurring().length <= rulesBefore; // unita a una uguale
       if (p.time) setRuleReminder(ruleId, JSON.stringify({ time: p.time, alerts: null, v: 2 }));
+      if (createdOver) return `${p.description}: c'era già, ora è una sola`;
       lastAutoFixed.current = { ruleId, ym: ymOf(rp.date) };
       const what = p.kind === 'note' ? 'Promemoria fisso' : 'Fissa';
       return `${what}: ${p.description || 'spesa'}, ${ruleLabel(day, p.every, ymOf(rp.date), p.unit, rp.date)}`;
@@ -968,16 +972,14 @@ export default function NoteScreen() {
   };
 
   /**
-   * Vero se con questa data la fissa riparte, e i mesi dopo la seguono: altro giorno dello stesso mese, un mese prima
-   * (o prima di quando è partita), era ferma (↻ → Ferma), o in un mese dopo l'avevo cancellata (ricompare anche lì).
-   * Portata a un mese dopo, invece, si sposta solo quella riga (pago più tardi).
+   * Vero se con questa data la fissa riparte, e i mesi dopo la seguono: la data è un'altra, oppure è la stessa ma la
+   * fissa era ferma (↻ → Ferma), scritta due volte, o cancellata in un mese dopo (ricompare anche lì).
    */
   const restartsFixed = (line: Line, date: string): boolean => {
     if (line.recurringId === null) return false;
     const rule = listRecurring().find((r) => r.id === line.recurringId);
     if (!rule) return ruleDay(line.recurringId) !== null; // la regola c'è ma è ferma
-    if (ymOf(date) === ymOf(line.date) && date !== line.date) return true;
-    return ymOf(date) < ymOf(line.date) || ymOf(date) < rule.startYm || hasDeletedAfter(rule.id, line.date);
+    return date !== line.date || ymOf(date) < rule.startYm || twinsOf(rule.id).length > 0 || hasDeletedAfter(rule.id, line.date);
   };
 
   /** "In realtà è dal 10 ottobre": la fissa parte da quella data e compare in tutti i mesi dopo. */

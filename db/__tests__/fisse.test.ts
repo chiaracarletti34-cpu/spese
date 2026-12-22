@@ -3,8 +3,8 @@ import { beforeEach, describe, expect, jest, test } from '@jest/globals';
 
 jest.mock('expo-sqlite', () => {
   const { DatabaseSync } = require('node:sqlite');
+  const d = new DatabaseSync(':memory:');
   const open = () => {
-    const d = new DatabaseSync(':memory:');
     const args = (a: unknown[]) => (a.length === 1 && Array.isArray(a[0]) ? a[0] : a);
     return {
       execSync: (s: string) => d.exec(s),
@@ -23,7 +23,7 @@ jest.mock('expo-sqlite', () => {
       },
     };
   };
-  return { openDatabaseSync: open };
+  return { openDatabaseSync: open, __db: d };
 });
 
 import * as db from '../index';
@@ -36,7 +36,7 @@ let ruleId = 0;
 
 const write = (text: string, view: MonthRef) => {
   const p = parseLine(text, NOW, view);
-  ruleId = db.createRecurring({ ...p, date: fixedStartDate(text, p, NOW, view) }, Number(p.date.slice(8, 10)));
+  ruleId = db.createRecurring({ ...p, date: fixedStartDate(text, p, NOW, view) }, Number(p.date.slice(8, 10)), TODAY);
   refresh('2027-04');
 };
 const refresh = (upTo: string) => {
@@ -64,6 +64,8 @@ let ready = false;
 beforeEach(() => {
   if (!ready) db.initDb();
   ready = true;
+  // si parte senza fisse: quelle uguali dei test prima si unirebbero
+  for (let id = 1; id <= ruleId; id++) db.removeRecurrence(id, '2026-12', TODAY);
 });
 
 describe('sposto indietro la data di una fissa: parte da lì', () => {
@@ -282,5 +284,63 @@ describe('i passaggi di Chiara: 3 dicembre, cancello gennaio, metto il 9 e poi i
     db.updateLine(feb.id, { ...parseLine('palestra 35 euro', NOW, { y: 2027, m: 2 }), date: feb.date }, 'planned');
     startFrom('2026-12', '2026-12-09');
     expect(rowOf('2027-02')).toMatchObject({ date: '2027-02-09', amountCents: 3500 });
+  });
+});
+
+describe('mai due volte la stessa fissa nello stesso mese', () => {
+  /** Tutte le righe con quel nome, di qualsiasi regola. */
+  const all = (name: string) =>
+    Array.from({ length: 16 }, (_, i) => ({ y: 2026 + Math.floor(i / 12), m: (i % 12) + 1 }))
+      .flatMap((m) => db.listMonth(m))
+      .filter((l) => l.description.toLowerCase() === name && l.recurringId !== null)
+      .map((l) => l.date);
+  const from = (ym: string, day: string) =>
+    ['2026-10', '2026-11', '2026-12', '2027-01', '2027-02', '2027-03', '2027-04'].filter((m) => m >= ym).map((m) => `${m}-${day}`);
+
+  test('10 ottobre, poi 2 da dicembre, poi 2 da ottobre', () => {
+    write('gym 29 euro 10 ottobre ogni mese', { y: 2026, m: 10 });
+    startFrom('2026-12', '2026-12-02');
+    expect(all('gym')).toEqual(['2026-10-10', '2026-11-10', ...from('2026-12', '02')]);
+    startFrom('2026-10', '2026-10-02');
+    expect(all('gym')).toEqual(from('2026-10', '02'));
+  });
+
+  test('scritta a ottobre e riscritta a dicembre (o al contrario): una sola', () => {
+    write('yoga 29 euro 10 ottobre ogni mese', { y: 2026, m: 10 });
+    write('Yoga 29 euro 2 dicembre ogni mese', { y: 2026, m: 12 });
+    expect(all('yoga')).toEqual(['2026-10-10', '2026-11-10', ...from('2026-12', '02')]);
+    startFrom('2026-10', '2026-10-02');
+    expect(all('yoga')).toEqual(from('2026-10', '02'));
+
+    write('nuoto 29 euro 2 dicembre ogni mese', { y: 2026, m: 12 });
+    write('nuoto 29 euro 10 ottobre ogni mese', { y: 2026, m: 10 });
+    expect(all('nuoto')).toEqual(from('2026-10', '10'));
+  });
+
+  test('la riga di ottobre portata al 2 dicembre: a dicembre resta una sola', () => {
+    write('judo 29 euro 10 ottobre ogni mese', { y: 2026, m: 10 });
+    startFrom('2026-10', '2026-12-02');
+    expect(all('judo').filter((d) => d.startsWith('2026-12'))).toEqual(['2026-12-02']);
+  });
+
+  test('doppie nate con la versione di prima: cambiando la data diventano una, e Annulla le rimette', () => {
+    write('danza 29 euro 10 ottobre ogni mese', { y: 2026, m: 10 });
+    write('danza2 29 euro 2 dicembre ogni mese', { y: 2026, m: 12 });
+    // stesso nome senza passare dall'unione, come i dati già sul telefono
+    const { __db } = require('expo-sqlite') as { __db: { exec: (s: string) => void } };
+    __db.exec("UPDATE recurring SET description = 'danza' WHERE description = 'danza2'; UPDATE lines SET description = 'danza' WHERE description = 'danza2';");
+    const before = all('danza');
+    expect(before.filter((d) => d.startsWith('2026-12'))).toHaveLength(2);
+    const undo = db.snapshotRule(ruleId);
+    startFrom('2026-12', '2026-12-03');
+    expect(all('danza')).toEqual(['2026-10-10', '2026-11-10', ...from('2026-12', '03')]);
+    undo();
+    expect(all('danza').sort()).toEqual(before.sort());
+  });
+
+  test('importo o frequenza diversi: restano due spese', () => {
+    write('corso 29 euro 10 dicembre ogni mese', { y: 2026, m: 12 });
+    write('corso 50 euro 10 dicembre ogni mese', { y: 2026, m: 12 });
+    expect(all('corso').filter((d) => d.startsWith('2026-12'))).toHaveLength(2);
   });
 });
