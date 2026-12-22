@@ -534,15 +534,21 @@ const nextYm = (ym: string) => {
   return m === 12 ? `${y + 1}-01` : `${y}-${String(m + 1).padStart(2, '0')}`;
 };
 
-/** Le fisse non vanno confermate a mano: quando arriva il giorno contano da sole come fatte. */
-/** Previste (non fisse) con il giorno passato: diventano spese/entrate fatte, come le fisse. */
+/**
+ * Previste (non fisse): quando arriva il giorno diventano spese/entrate fatte.
+ * Quelle scritte oggi per oggi ("devo pagare…", o aggiunte da Previste) restano previste fino a domani.
+ */
 export function settlePlanned(today: string) {
+  const [y, m, d] = today.split('-').map(Number);
+  const midnight = new Date(y, m - 1, d).toISOString();
   db.runSync(
-    "UPDATE lines SET status = 'done' WHERE recurring_id IS NULL AND status = 'planned' AND date < ? AND kind IN ('expense', 'income')",
-    today,
+    `UPDATE lines SET status = 'done' WHERE recurring_id IS NULL AND status = 'planned' AND kind IN ('expense', 'income')
+       AND (date < ? OR (date = ? AND created_at < ?))`,
+    today, today, midnight,
   );
 }
 
+/** Le fisse non vanno confermate a mano: quando arriva il giorno contano da sole come fatte. */
 export function settleFixed(today: string) {
   db.runSync("UPDATE lines SET status = 'done' WHERE recurring_id IS NOT NULL AND status = 'planned' AND date <= ?", today);
 }

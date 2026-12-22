@@ -82,7 +82,7 @@ export default function NoteScreen() {
 
   const reload = useCallback(() => {
     settleFixed(todayIso());
-    settlePlanned(todayIso()); // il giorno dopo la data, una prevista conta come fatta
+    settlePlanned(todayIso()); // arrivato il giorno, una prevista conta come fatta
     setLines(listMonth(month));
     setMovements(listMovements());
   }, [month]);

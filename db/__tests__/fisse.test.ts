@@ -351,3 +351,37 @@ test('cambio frequenza con due righe nello stesso mese: nessun errore', () => {
   db.setDate(oct.id, '2026-11-20', 'done', oct.raw);
   expect(() => db.setRuleSchedule(ruleId, 'month', 2, '2026-12-10', TODAY)).not.toThrow();
 });
+
+describe('previste: quando arriva il giorno diventano spese', () => {
+  const add = (date: string, createdAt: string) => {
+    const p = parseLine('dentista 60', NOW, { y: 2026, m: 12 });
+    const id = db.insertLine({ ...p, date }, 'planned');
+    const { __db } = require('expo-sqlite') as { __db: { exec: (s: string) => void } };
+    __db.exec(`UPDATE lines SET created_at = '${createdAt}' WHERE id = ${id}`);
+    return id;
+  };
+  const yesterday = new Date(2026, 11, 21, 12).toISOString();
+  const thisMorning = new Date(2026, 11, 22, 0, 30).toISOString();
+
+  test('prima del giorno prevista, quel giorno spesa', () => {
+    const id = add('2026-12-23', yesterday);
+    db.settlePlanned('2026-12-22');
+    expect(db.getLine(id)?.status).toBe('planned');
+    db.settlePlanned('2026-12-23');
+    expect(db.getLine(id)?.status).toBe('done');
+  });
+
+  test('scritta oggi per oggi: resta prevista fino a domani', () => {
+    const id = add('2026-12-22', thisMorning);
+    db.settlePlanned('2026-12-22');
+    expect(db.getLine(id)?.status).toBe('planned');
+    db.settlePlanned('2026-12-23');
+    expect(db.getLine(id)?.status).toBe('done');
+  });
+
+  test('scritta ieri per oggi: oggi è spesa', () => {
+    const id = add('2026-12-22', yesterday);
+    db.settlePlanned('2026-12-22');
+    expect(db.getLine(id)?.status).toBe('done');
+  });
+});
