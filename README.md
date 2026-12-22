@@ -1,6 +1,8 @@
-# Spicci
+# Spicci (demo)
 
 Un progetto di **Chiara Carletti** · © 2026
+
+> **Questa è una demo**: un progetto personale a scopo dimostrativo, non pubblicato sugli store. I dati nelle schermate sono di esempio.
 
 App per segnare le spese, semplice come l'app Note: una pagina per mese, una riga per spesa, scritta in linguaggio libero.
 
