@@ -6,7 +6,7 @@ import { FlatList, Modal, Pressable, StyleSheet, Text, View } from 'react-native
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { fixedForCalendar, hasBalance, listMonth, listMovements, projectedFixed, type CalendarItem, type MonthSummary, type RecurringRule } from '../db';
 import { balanceAt } from '../lib/balance';
-import { monthEnd, shiftMonth, todayIso } from '../lib/dates';
+import { calendarYears, monthEnd, shiftMonth, todayIso } from '../lib/dates';
 import { monthBalance, type BalanceLine } from '../lib/monthBalance';
 import { MonthBalanceView, type AccountView } from './MonthBalanceView';
 import type { MonthRef } from '../lib/parser';
@@ -32,17 +32,14 @@ interface Props {
 const ymOf = (m: MonthRef) => `${m.y}-${String(m.m).padStart(2, '0')}`;
 
 export function CalendarSheet({ visible, selected, current, summaries, rules, planned, theme, onPick, onClose }: Props) {
-  // Tutti gli anni con dati, più sempre l'anno precedente, quello corrente e i due successivi.
-  const years = useMemo(() => {
-    const ys = summaries.map((s) => Number(s.ym.slice(0, 4)));
-    const from = Math.min(current.y - 1, selected.y, ...ys);
-    const to = Math.max(current.y + 2, selected.y, ...ys);
-    return Array.from({ length: to - from + 1 }, (_, i) => from + i);
-  }, [summaries, current.y, selected.y]);
-
   const [dayView, setDayView] = useState<MonthRef | null>(null);
   const [yearView, setYearView] = useState<number | null>(null);
   const [focusYear, setFocusYear] = useState(selected.y);
+  const viewYear = dayView?.y ?? selected.y;
+  const years = useMemo(
+    () => calendarYears(current.y, [selected.y, viewYear, focusYear, ...summaries.map((m) => Number(m.ym.slice(0, 4)))]),
+    [summaries, current.y, selected.y, viewYear, focusYear],
+  );
   useEffect(() => {
     if (visible) {
       // Come su Apple: si apre sul mese che sto guardando, giorno per giorno; "‹ anno" porta alla vista anno.

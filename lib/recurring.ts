@@ -89,7 +89,7 @@ export function stepDates(startDate: string, step: number, upToYm: string): stri
   const [y, m, d] = startDate.split('-').map(Number);
   const out: string[] = [];
   step = Math.max(1, step);
-  for (let k = 0; k < 4000; k++) {
+  for (let k = 0; k < 40000; k++) { // oltre un secolo di giorni: solo una sicurezza
     const dt = new Date(y, m - 1, d + k * step);
     const iso = `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
     if (iso.slice(0, 7) > upToYm) break;

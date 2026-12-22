@@ -385,3 +385,28 @@ describe('previste: quando arriva il giorno diventano spese', () => {
     expect(db.getLine(id)?.status).toBe('done');
   });
 });
+
+describe('calendario con tanti anni', () => {
+  test('da 10 anni prima a 30 dopo, e di più se serve', () => {
+    const { calendarYears } = require('../../lib/dates') as typeof import('../../lib/dates');
+    const y = calendarYears(2026, [2026]);
+    expect([y[0], y[y.length - 1], y.length]).toEqual([2016, 2056, 41]);
+    expect(calendarYears(2026, [2010, 2060])).toHaveLength(51);
+  });
+
+  test('una fissa mensile compare in ogni mese fino al 2056, una volta sola', () => {
+    write('gym 29 euro 10 dicembre ogni mese', { y: 2026, m: 12 });
+    const seen = [...db.fixedForCalendar(), ...db.projectedFixed('2056-12')].filter((f) => f.description === 'gym').map((f) => f.ym);
+    expect(seen).toHaveLength(30 * 12 + 1);
+    expect(new Set(seen).size).toBe(seen.length);
+  });
+
+  test('anche ogni giorno: calcolo veloce', () => {
+    write('bus 2 euro 1 dicembre ogni mese', { y: 2026, m: 12 });
+    db.setRuleSchedule(ruleId, 'day', 1, '2026-12-01', TODAY); // dal menu ↻
+    const t = Date.now();
+    const far = db.projectedFixed('2056-12').filter((f) => f.description === 'bus' && f.ym === '2056-12');
+    expect(far).toHaveLength(31);
+    expect(Date.now() - t).toBeLessThan(1000);
+  });
+});

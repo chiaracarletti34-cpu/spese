@@ -3,6 +3,7 @@ import { Platform } from 'react-native';
 import * as Notifications from 'expo-notifications';
 import { getLine, getRuleReminder, listMovements, ruleDay, setNotificationId, type Line } from '../db';
 import { balanceAt } from './balance';
+import { isoDate } from './dates';
 import { daysLabel, remindersFor } from './reminder';
 import { parseLineAlerts } from './alerts';
 import { getReminderConfig } from './settings';
@@ -73,7 +74,10 @@ async function syncOne(lineId: number): Promise<SyncResult> {
   // Una voce tolta dai conti (prevista o fissa) non ha notifiche.
   // Fissa senza data (s.d.): nessun giorno, quindi nessuna notifica.
   const noDay = line.recurringId !== null && ruleDay(line.recurringId) === 0;
-  const plans = line.inForecast && !noDay ? remindersFor(
+  // Oltre un anno: la programmo più avanti (a ogni apertura si riallineano), il telefono ne tiene un numero limitato.
+  const limit = new Date();
+  limit.setFullYear(limit.getFullYear() + 1);
+  const plans = line.inForecast && !noDay && line.date <= isoDate(limit) ? remindersFor(
     line,
     new Date(),
     getReminderConfig(),

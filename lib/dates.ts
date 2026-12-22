@@ -31,3 +31,10 @@ export function monthEnd({ y, m }: MonthRef): string {
   const d = new Date(y, m, 0).getDate();
   return `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
 }
+
+/** Anni del calendario: 10 prima e 30 dopo quello attuale, più quelli che servono (con dati, o che sto guardando). */
+export function calendarYears(currentYear: number, needed: number[]): number[] {
+  const from = needed.reduce((a, y) => Math.min(a, y), currentYear - 10);
+  const to = needed.reduce((a, y) => Math.max(a, y), currentYear + 30);
+  return Array.from({ length: to - from + 1 }, (_, i) => from + i);
+}
