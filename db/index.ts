@@ -566,11 +566,6 @@ export function setDate(id: number, date: string, status: Status, raw: string) {
   db.runSync('UPDATE lines SET date = ?, status = ?, raw = ? WHERE id = ?', date, status, raw, id);
 }
 
-/** "Annulla" dopo aver eliminato una fissa: la regola torna attiva. */
-export function resumeRecurring(ruleId: number) {
-  db.runSync('UPDATE recurring SET end_ym = NULL WHERE id = ?', ruleId);
-}
-
 /** Giorno di una spesa fissa (0 = senza data). */
 export function ruleDay(ruleId: number): number | null {
   return db.getFirstSync<{ day: number }>('SELECT day FROM recurring WHERE id = ?', ruleId)?.day ?? null;
@@ -739,7 +734,7 @@ export function snapshotRule(ruleId: number): () => void {
  * La data di una riga fissa spostata in un mese prima ("in realtà è dal 10 ottobre"): la fissa parte da lì.
  * Le righe dei mesi già creati restano nel loro mese; quelle che mancano le crea ensureRecurring.
  * Se con la nuova partenza un mese (o un giorno) non tocca più, la sua riga se ne va. Restituisce le righe tolte.
- * Se la fissa era ferma (cancellata in un altro mese) riparte, e ricompare anche nei mesi dopo.
+ * Se la fissa era ferma riparte, e ricompare anche nei mesi dopo.
  */
 export function startRuleFrom(ruleId: number, lineId: number, date: string, today: string): Line[] {
   const row = db.getFirstSync<RuleRow>('SELECT * FROM recurring WHERE id = ?', ruleId);

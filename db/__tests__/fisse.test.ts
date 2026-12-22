@@ -131,15 +131,15 @@ describe('sposto indietro la data di una fissa: parte da lì', () => {
   });
 });
 
-describe('fissa cancellata in un mese: cambiando la data altrove riparte', () => {
-  /** Come il tasto elimina dell'app: via la riga, e la fissa si ferma. */
+describe('fissa ferma: cambiando la data riparte', () => {
+  /** Riga cancellata e fissa fermata. */
   const remove = (ym: string) => {
     db.deleteLine(rowOf(ym).id);
     db.stopRecurring(ruleId, TODAY);
     refresh('2027-04');
   };
 
-  test('cancellata a gennaio, nuova data a dicembre: ricompare a gennaio e nei mesi dopo', () => {
+  test('ferma da gennaio, nuova data a dicembre: ricompare a gennaio e nei mesi dopo', () => {
     write('palestra 29 euro il 10 di ogni mese', { y: 2026, m: 12 });
     remove('2027-01');
     expect(pages()).toEqual(['2026-12-10']);
@@ -173,5 +173,40 @@ describe('fissa cancellata in un mese: cambiando la data altrove riparte', () =>
     undo();
     refresh('2027-04');
     expect(pages()).toEqual(['2026-12-10']);
+  });
+});
+
+describe('cancellare e fermare', () => {
+  test('cancellata a gennaio: sparisce solo gennaio e non torna riaprendo i mesi', () => {
+    write('palestra 29 euro il 10 di ogni mese', { y: 2026, m: 12 });
+    const before = db.fixedForCalendar().filter((f) => f.ym === '2027-01' && f.description === 'palestra').length;
+    db.deleteLine(rowOf('2027-01').id);
+    refresh('2027-04');
+    expect(pages()).toEqual(['2026-12-10', '2027-02-10', '2027-03-10', '2027-04-10']);
+    // nemmeno nel calendario e nelle previsioni
+    expect(db.fixedForCalendar().filter((f) => f.ym === '2027-01' && f.description === 'palestra').length)
+      .toBe(before - 1);
+    expect(db.projectedFixed('2027-04')).toEqual([]);
+  });
+
+  test('cancellata in un mese passato: gli altri restano', () => {
+    write('palestra 29 euro il 10 di ogni mese', { y: 2026, m: 10 });
+    db.deleteLine(rowOf('2026-11').id);
+    refresh('2027-04');
+    expect(pages()).toEqual(['2026-10-10', ...tail.slice(1)]);
+  });
+
+  test('ferma da dicembre: resta dicembre, poi basta', () => {
+    write('palestra 29 euro il 10 di ogni mese', { y: 2026, m: 12 });
+    db.stopRecurring(ruleId, rowOf('2026-12').date);
+    refresh('2027-04');
+    expect(pages()).toEqual(['2026-12-10']);
+  });
+
+  test('ferma da febbraio: resta fino a febbraio', () => {
+    write('palestra 29 euro il 10 di ogni mese', { y: 2026, m: 12 });
+    db.stopRecurring(ruleId, rowOf('2027-02').date);
+    refresh('2027-04');
+    expect(pages()).toEqual(['2026-12-10', '2027-01-10', '2027-02-10']);
   });
 });

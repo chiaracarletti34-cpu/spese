@@ -8,7 +8,7 @@ import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import { StatusBar } from 'expo-status-bar';
 import * as Clipboard from 'expo-clipboard';
 import {
-  createRecurring, plannedForCalendar, setPositions, removeRecurrence, resumeRecurring, setDate, plannedFromIds, type CalendarItem, settleFixed, deleteBalances, deleteLine, ensureRecurring, listRecurring, stopRecurring, updateRecurring,
+  createRecurring, plannedForCalendar, setPositions, removeRecurrence, setDate, plannedFromIds, type CalendarItem, settleFixed, deleteBalances, deleteLine, ensureRecurring, listRecurring, stopRecurring, updateRecurring,
   type RecurringRule, getSetting, setSetting, getLine, getRuleReminder, plannedOfRule, upcomingPlanned, setCheckbox, settlePlanned, setLineReminder, setRuleReminder, getTagColors, hasBalance, insertBalance, setInForecast, setTagColor, insertLine, listMonth, listMovements, monthSummaries, restoreLine, setExactAmount, setStatus,
   updateLine, type Line, type MonthSummary, setLineStyle, setRuleSchedule, nextDateOfRule, ruleDay, snapshotRule, startRuleFrom,
 } from '../db';
@@ -315,9 +315,9 @@ export default function NoteScreen() {
       items.push({
         label: 'Ferma dai prossimi mesi',
         separatorBefore: true,
-        faint: true,
         onPress: () => {
-          stopRecurring(rule.id, todayIso()).forEach((l) => cancelReminder(l));
+          // resta fino al mese di questa riga, poi basta
+          stopRecurring(rule.id, line.date).forEach((l) => cancelReminder(l));
           setRules(listRecurring());
           reload();
           showToast({ message: 'Spesa fissa fermata' });
@@ -709,36 +709,24 @@ export default function NoteScreen() {
       return next;
     });
 
-  /** Elimina tutte le selezionate (le fisse escono anche dalle Fisse). Annulla rimette tutto. */
+  /** Elimina tutte le selezionate (le fisse solo da questo mese). Annulla rimette tutto. */
   const deleteSelected = () => {
     const chosen = selectedLines;
     if (!chosen.length) return;
-    const restore: Line[] = [];
-    const stopped: number[] = [];
     for (const l of chosen) {
       cancelReminder(l);
       deleteLine(l.id);
-      restore.push(l);
-      if (l.recurringId !== null && !stopped.includes(l.recurringId)) {
-        stopped.push(l.recurringId);
-        const gone = stopRecurring(l.recurringId, todayIso());
-        gone.forEach((g) => cancelReminder(g));
-        restore.push(...gone);
-      }
     }
     setSelection(null);
-    setRules(listRecurring());
     reload();
     showToast({
       message: chosen.length === 1 ? '1 riga eliminata' : `${chosen.length} righe eliminate`,
       actionLabel: 'Annulla',
       onAction: () => {
-        stopped.forEach((id) => resumeRecurring(id));
-        restore.forEach((l) => {
+        chosen.forEach((l) => {
           restoreLine(l);
           sync(l.id);
         });
-        setRules(listRecurring());
         reload();
         setToast(null);
       },
@@ -913,32 +901,10 @@ export default function NoteScreen() {
   const remove = (line: Line) => {
     cancelReminder(line);
     deleteLine(line.id);
-    // Era una fissa: la tolgo anche dalle "Fisse" (niente più mesi futuri). Annulla rimette tutto.
-    if (line.recurringId !== null) {
-      const ruleId = line.recurringId;
-      const gone = stopRecurring(ruleId, todayIso());
-      gone.forEach((l) => cancelReminder(l));
-      setRules(listRecurring());
-      reload();
-      showToast({
-        message: 'Fissa eliminata',
-        actionLabel: 'Annulla',
-        onAction: () => {
-          resumeRecurring(ruleId);
-          [line, ...gone].forEach((l) => {
-            restoreLine(l);
-            sync(l.id);
-          });
-          setRules(listRecurring());
-          reload();
-          setToast(null);
-        },
-      });
-      return;
-    }
+    // Una fissa sparisce solo da questo mese: gli altri restano. Per fermarla del tutto: ↻ → Ferma.
     reload();
     showToast({
-      message: 'Riga eliminata',
+      message: line.recurringId !== null ? `Fissa eliminata solo a ${monthName(monthOf(line.date).m)}` : 'Riga eliminata',
       actionLabel: 'Annulla',
       onAction: () => {
         restoreLine(line);
@@ -991,7 +957,7 @@ export default function NoteScreen() {
 
   /**
    * Vero se con questa data la fissa deve ripartire: la porto in un mese prima di quello della riga (o prima di
-   * quando è partita), oppure era ferma perché l'avevo cancellata in un altro mese.
+   * quando è partita), oppure era ferma (↻ → Ferma).
    */
   const restartsFixed = (line: Line, date: string): boolean => {
     if (line.recurringId === null) return false;
