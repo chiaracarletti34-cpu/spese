@@ -57,4 +57,4 @@ React Native, Expo SDK 58, TypeScript, expo-sqlite, expo-notifications, Jest.
 
 ## Licenza
 
-Vedi [LICENSE](LICENSE).
+Tutti i diritti riservati: il codice si può leggere, non copiare o riusare. Vedi [LICENSE](LICENSE).
