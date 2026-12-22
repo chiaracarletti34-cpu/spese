@@ -864,23 +864,6 @@ export default function NoteScreen() {
     return { ok: true, message: `Salvata ${where}` };
   };
 
-  /** "Aggiungi spesa" da Saldo conto: come sopra, ma lì si vede solo quello che viene dopo il saldo scritto. */
-  const addFromAccount = (kind: AddKind, text: string): AddResult => {
-    const before = new Set(listMovements().map((m) => m.id));
-    const r = addFromDetail(kind, text);
-    if (!r.ok) return r;
-    const end = monthEnd(month);
-    const all = listMovements();
-    const added = all.filter((m) => !before.has(m.id));
-    const shown = balanceItems(all, end).items.find((m) => !before.has(m.id));
-    if (!shown) {
-      return added.some((m) => m.date <= end) ? { ok: true, message: 'Salvata nella nota. Qui non compare: è prima del saldo' } : r;
-    }
-    const group: AddKind = shown.fixed ? 'fixed' : shown.status === 'planned' ? 'planned' : 'spent';
-    const where = { fixed: 'nelle Fisse', planned: 'nelle Previste', spent: 'tra le già fatte' }[group];
-    return { ok: true, message: group === kind ? null : `Salvata ${where}` };
-  };
-
   const afterAdd = () => {
     setDraft('');
     refreshFixed();
@@ -1436,7 +1419,6 @@ export default function NoteScreen() {
         todayValue={position === 'current' ? balanceNow : null}
         endValue={balanceEnd}
         endLabel={`Saldo a fine ${monthName(month.m)}`}
-        onAdd={addFromAccount}
         countSpent={countSpent}
         onCountSpent={(on) => {
           setCountSpent(on);
@@ -1473,10 +1455,7 @@ export default function NoteScreen() {
           reload();
           showToast({ message: 'Saldo conto tolto' });
         }}
-        onClose={(message) => {
-          setAccountOpen(false);
-          if (message) showToast({ message });
-        }}
+        onClose={() => setAccountOpen(false)}
       />
       <CalendarSheet
         visible={calendarOpen}
