@@ -6,6 +6,16 @@ App per segnare le spese, semplice come l'app Note: una pagina per mese, una rig
 
 Scrivi `palestra 35 il 5 ogni mese` e l'app capisce da sola importo, giorno e ricorrenza. Niente account, niente server, niente collegamento alla banca: tutto resta sul dispositivo.
 
+## Schermate
+
+| Nota del mese | Scrivi come parli | Avviso impostato | Notifica |
+|:---:|:---:|:---:|:---:|
+| <img src="docs/screenshot/nota-del-mese.png" width="200" alt="Nota di dicembre con spese, stipendio e totali"> | <img src="docs/screenshot/scrivi-come-parli.png" width="200" alt="Una spesa scritta in linguaggio libero"> | <img src="docs/screenshot/avviso.png" width="200" alt="Spesa prevista con avviso"> | <img src="docs/screenshot/notifica.png" width="200" alt="Notifica della spesa prevista"> |
+
+| Spese che si ripetono | Saldo del conto | Calendario | Bilancio del mese |
+|:---:|:---:|:---:|:---:|
+| <img src="docs/screenshot/spese-che-si-ripetono.png" width="200" alt="Menu per scegliere ogni quanto si ripete una spesa"> | <img src="docs/screenshot/saldo-del-conto.png" width="200" alt="Saldo del conto e saldo previsto a fine mese"> | <img src="docs/screenshot/calendario.png" width="200" alt="Calendario di dicembre con le spese"> | <img src="docs/screenshot/bilancio-del-mese.png" width="200" alt="Bilancio di dicembre"> |
+
 ## Come si scrive
 
 | Scrivo | L'app capisce |
