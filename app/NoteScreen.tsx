@@ -921,7 +921,7 @@ export default function NoteScreen() {
       setRules(listRecurring());
       reload();
       showToast({
-        message: 'Fissa eliminata, anche dalle Fisse',
+        message: 'Fissa eliminata',
         actionLabel: 'Annulla',
         onAction: () => {
           resumeRecurring(ruleId);
