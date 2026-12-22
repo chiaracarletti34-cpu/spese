@@ -26,6 +26,7 @@ import { FixedSheet } from '../components/FixedSheet';
 import { RepeatSheet, type RepeatTarget } from '../components/RepeatSheet';
 import { NO_DAY, REPEAT_OPTIONS, instanceDate, instanceRaw, isStandardRepeat, labelOf, ruleLabel, ymAdd, ymOf, type Unit } from '../lib/recurring';
 import { CalendarSheet } from '../components/CalendarSheet';
+import type { AddKind, AddResult } from '../components/AddExpense';
 import { DetailSheet, matchesDetail, type DetailKind } from '../components/DetailSheet';
 import { balanceAt, balanceItems, type Movement } from '../lib/balance';
 import { LineRow } from '../components/LineRow';
@@ -826,7 +827,7 @@ export default function NoteScreen() {
    * Da Previste nasce prevista, da Fisse si ripete ogni mese (se non scrivo altro). La data scritta vince sempre:
    * se la voce va da un'altra parte, "message" dice dove.
    */
-  const addFromDetail = (kind: DetailKind, text: string): { ok: boolean; message: string | null } => {
+  const addFromDetail = (kind: AddKind, text: string): AddResult => {
     const now = new Date();
     const p0 = parseLine(text, now, month);
     if (p0.amountCents === null || (p0.kind !== 'expense' && p0.kind !== 'income')) {
@@ -861,6 +862,23 @@ export default function NoteScreen() {
     const l = added[0];
     const where = l.kind === 'income' ? 'tra le entrate' : l.recurringId !== null ? 'nelle Fisse' : l.status === 'planned' ? 'nelle Previste' : 'in Speso';
     return { ok: true, message: `Salvata ${where}` };
+  };
+
+  /** "Aggiungi spesa" da Saldo conto: come sopra, ma lì si vede solo quello che viene dopo il saldo scritto. */
+  const addFromAccount = (kind: AddKind, text: string): AddResult => {
+    const before = new Set(listMovements().map((m) => m.id));
+    const r = addFromDetail(kind, text);
+    if (!r.ok) return r;
+    const end = monthEnd(month);
+    const all = listMovements();
+    const added = all.filter((m) => !before.has(m.id));
+    const shown = balanceItems(all, end).items.find((m) => !before.has(m.id));
+    if (!shown) {
+      return added.some((m) => m.date <= end) ? { ok: true, message: 'Salvata nella nota. Qui non compare: è prima del saldo' } : r;
+    }
+    const group: AddKind = shown.fixed ? 'fixed' : shown.status === 'planned' ? 'planned' : 'spent';
+    const where = { fixed: 'nelle Fisse', planned: 'nelle Previste', spent: 'tra le già fatte' }[group];
+    return { ok: true, message: group === kind ? null : `Salvata ${where}` };
   };
 
   const afterAdd = () => {
@@ -1068,17 +1086,18 @@ export default function NoteScreen() {
     () => balanceAt(movements, today, false),
     [movements, today],
   );
-  // Interruttori in Saldo conto: previste e fisse contano nel saldo totale (salvati).
+  // Interruttori in Saldo conto: già spese, previste e fisse contano nel saldo totale (salvati).
+  const [countSpent, setCountSpent] = useState(() => getSetting('countSpent') !== '0');
   const [countPlanned, setCountPlanned] = useState(() => getSetting('countPlanned') !== '0');
   const [countFixed, setCountFixed] = useState(() => getSetting('countFixed') !== '0');
   const balanceEnd = useMemo(() => {
     const off = new Set<number>();
     for (const m of movements) {
       if (m.kind === 'balance') continue;
-      if (m.fixed ? !countFixed : m.status === 'planned' && !countPlanned) off.add(m.id);
+      if (m.fixed ? !countFixed : m.status === 'planned' ? !countPlanned : !countSpent) off.add(m.id);
     }
     return balanceAt(movements, monthEnd(month), true, off);
-  }, [movements, month, countPlanned, countFixed]);
+  }, [movements, month, countSpent, countPlanned, countFixed]);
   // Com'è calcolato il saldo a fine mese: saldo impostato + movimenti dopo (anche quelli tolti)
   const breakdown = useMemo(() => balanceItems(movements, monthEnd(month)), [movements, month]);
 
@@ -1417,6 +1436,12 @@ export default function NoteScreen() {
         todayValue={position === 'current' ? balanceNow : null}
         endValue={balanceEnd}
         endLabel={`Saldo a fine ${monthName(month.m)}`}
+        onAdd={addFromAccount}
+        countSpent={countSpent}
+        onCountSpent={(on) => {
+          setCountSpent(on);
+          setSetting('countSpent', on ? '1' : '0');
+        }}
         countPlanned={countPlanned}
         countFixed={countFixed}
         onCountPlanned={(on) => {
@@ -1448,7 +1473,10 @@ export default function NoteScreen() {
           reload();
           showToast({ message: 'Saldo conto tolto' });
         }}
-        onClose={() => setAccountOpen(false)}
+        onClose={(message) => {
+          setAccountOpen(false);
+          if (message) showToast({ message });
+        }}
       />
       <CalendarSheet
         visible={calendarOpen}

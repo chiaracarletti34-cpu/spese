@@ -1,19 +1,21 @@
 // "Saldo conto": tocco sul saldo in alto.
 // Semplice: saldo di oggi (tocco sul numero = lo cambio), le spese/entrate che devono ancora arrivare
 // (tocco = non la conto) e il saldo previsto a fine mese.
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState, type ComponentRef } from 'react';
 import { KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
 import type { BalanceValue, Movement } from '../lib/balance';
 import { formatEuro, formatNumber } from '../lib/format';
 import { parseCents } from '../lib/parser';
 import type { Theme } from '../lib/theme';
+import { AddExpense, saveAll, type AddKind, type AddResult, type Savers } from './AddExpense';
 
 interface Props {
   visible: boolean;
   current: number | null;
   theme: Theme;
   onSave: (cents: number) => void;
-  onClose: () => void;
+  /** message = dove è finita la spesa salvata toccando Fine (se non è in questo elenco). */
+  onClose: (message?: string | null) => void;
   canRemove: boolean;
   onRemove: () => void;
   /** Saldo impostato da cui parte il calcolo e movimenti successivi fino a fine mese. */
@@ -27,7 +29,11 @@ interface Props {
   onToggle: (id: number) => void;
   /** Tocco sulla data del saldo: la cambio (il saldo può essere di qualche giorno fa). */
   onPickDate: () => void;
-  /** Interruttori: previste e fisse contano (tutte insieme) nel saldo totale. */
+  /** "Aggiungi spesa" in fondo a ogni gruppo: la riga va anche nella nota. */
+  onAdd: (kind: AddKind, text: string) => AddResult;
+  /** Interruttori: ogni gruppo conta (tutto insieme) nel saldo totale. */
+  countSpent: boolean;
+  onCountSpent: (on: boolean) => void;
   countPlanned: boolean;
   countFixed: boolean;
   onCountPlanned: (on: boolean) => void;
@@ -68,6 +74,21 @@ export function AccountSheet(p: Props) {
   const fixed = p.items.filter((m) => m.fixed);
   const planned = p.items.filter((m) => !m.fixed && m.status === 'planned');
   const done = p.items.filter((m) => !m.fixed && m.status !== 'planned');
+  const groups = [
+    { kind: 'spent' as AddKind, title: done.some((m) => m.amountCents < 0) ? 'Già fatte' : 'Già spese', items: done, on: p.countSpent, onChange: p.onCountSpent },
+    { kind: 'planned' as AddKind, title: 'Previste', items: planned, on: p.countPlanned, onChange: p.onCountPlanned },
+    { kind: 'fixed' as AddKind, title: 'Fisse', items: fixed, on: p.countFixed, onChange: p.onCountFixed },
+  ];
+
+  const savers = useRef<Savers>(new Map());
+  const scroll = useRef<ComponentRef<typeof ScrollView>>(null);
+  const content = useRef<ComponentRef<typeof View>>(null);
+  /** Fine o tocco fuori: prima salvo la spesa che sto scrivendo. Se manca la cifra, con Fine resto qui. */
+  const close = (stay: boolean) => {
+    const r = saveAll(savers.current);
+    if (!r.ok && stay) return;
+    p.onClose(r.message);
+  };
 
   /** Una voce con la sua casella; off = interruttore del gruppo spento: resta visibile ma sbiadita e non conta. */
   const row = (m: Movement, off: boolean) => {
@@ -142,26 +163,20 @@ export function AccountSheet(p: Props) {
         )}
       </View>
 
-      {/* Ogni voce sotto il suo gruppo: l'interruttore vale per tutte, la casella per una sola */}
-      <ScrollView style={styles.list}>
-        <View style={styles.line}>
-          <Text style={[styles.lineLabel, styles.group, { color: theme.text }]}>Previste</Text>
-          <Switch value={p.countPlanned} onValueChange={p.onCountPlanned} />
+      {/* Tre gruppi uguali: l'interruttore vale per tutto il gruppo, la casella per una voce sola */}
+      <ScrollView ref={scroll} style={styles.list} keyboardShouldPersistTaps="handled">
+        <View ref={content} collapsable={false}>
+          {groups.map((g) => (
+            <View key={g.kind} style={[styles.groupBox, { borderTopColor: theme.separator }]}>
+              <View style={styles.line}>
+                <Text style={[styles.lineLabel, styles.group, { color: theme.text }]}>{g.title}</Text>
+                <Switch value={g.on} onValueChange={g.onChange} />
+              </View>
+              {g.items.map((m) => row(m, !g.on))}
+              <AddExpense kind={g.kind} theme={theme} onAdd={p.onAdd} savers={savers} scroll={scroll} content={content} />
+            </View>
+          ))}
         </View>
-        {planned.map((m) => row(m, !p.countPlanned))}
-        <View style={styles.line}>
-          <Text style={[styles.lineLabel, styles.group, { color: theme.text }]}>Fisse</Text>
-          <Switch value={p.countFixed} onValueChange={p.onCountFixed} />
-        </View>
-        {fixed.map((m) => row(m, !p.countFixed))}
-        {done.length > 0 && (
-          <View style={styles.line}>
-            <Text style={[styles.lineLabel, styles.group, { color: theme.text }]}>
-              {done.some((m) => m.amountCents < 0) ? 'Già fatte' : 'Già spese'}
-            </Text>
-          </View>
-        )}
-        {done.map((m) => row(m, false))}
       </ScrollView>
 
       {p.endValue && (
@@ -177,7 +192,7 @@ export function AccountSheet(p: Props) {
         <Pressable onPress={p.onRemove} hitSlop={10} style={[styles.btn, styles.remove]}>
           <Text style={[styles.small, { color: theme.danger }]}>Togli saldo</Text>
         </Pressable>
-        <Pressable onPress={p.onClose} hitSlop={10} style={[styles.btn, { backgroundColor: theme.orange }]}>
+        <Pressable onPress={() => close(true)} hitSlop={10} style={[styles.btn, { backgroundColor: theme.orange }]}>
           <Text style={[styles.btnText, styles.primaryText]}>Fine</Text>
         </Pressable>
       </View>
@@ -211,7 +226,7 @@ export function AccountSheet(p: Props) {
       </View>
       {error && <Text style={[styles.error, { color: theme.danger }]}>Cifra non valida: scrivi ad esempio 2.340,50</Text>}
       <View style={styles.buttons}>
-        <Pressable onPress={p.canRemove ? () => setEditing(false) : p.onClose} hitSlop={10} style={[styles.btn, styles.remove]}>
+        <Pressable onPress={p.canRemove ? () => setEditing(false) : () => p.onClose()} hitSlop={10} style={[styles.btn, styles.remove]}>
           <Text style={[styles.btnText, { color: theme.secondary }]}>Annulla</Text>
         </Pressable>
         <Pressable onPress={save} hitSlop={10} style={[styles.btn, { backgroundColor: theme.orange }]}>
@@ -222,9 +237,9 @@ export function AccountSheet(p: Props) {
   );
 
   return (
-    <Modal visible={visible} transparent animationType="fade" onRequestClose={p.onClose}>
+    <Modal visible={visible} transparent animationType="fade" onRequestClose={() => close(false)}>
       <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-        <Pressable style={styles.backdrop} onPress={p.onClose} />
+        <Pressable style={styles.backdrop} onPress={() => close(false)} />
         <View style={[styles.card, { backgroundColor: theme.card }]}>{editing ? form : view}</View>
       </KeyboardAvoidingView>
     </Modal>
@@ -239,6 +254,7 @@ const styles = StyleSheet.create({
   help: { fontSize: 14, lineHeight: 19, marginTop: 6 },
   list: { flexGrow: 0, flexShrink: 1, maxHeight: 420 },
   group: { fontWeight: '600' },
+  groupBox: { borderTopWidth: StyleSheet.hairlineWidth, paddingVertical: 4 },
   listContent: { paddingBottom: 6 },
   anchor: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', borderRadius: 12, paddingHorizontal: 14, paddingVertical: 12 },
   anchorLabel: { fontSize: 15 },

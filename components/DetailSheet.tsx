@@ -1,10 +1,11 @@
 // Elenco delle voci dietro un totale ("Speso", "Entrate", "Previste"), per questo mese e il precedente.
-import { useEffect, useRef, useState, type RefObject } from 'react';
-import { KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { useRef, type ComponentRef } from 'react';
+import { KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import type { Line } from '../db';
 import { formatEuro, formatLineAmount, formatShortDate, monthName } from '../lib/format';
 import type { MonthRef } from '../lib/parser';
 import type { Theme } from '../lib/theme';
+import { AddExpense, saveAll, type AddKind, type AddResult, type Savers } from './AddExpense';
 
 export type DetailKind = 'spent' | 'income' | 'planned' | 'fixed' | 'due' | 'total';
 
@@ -42,85 +43,20 @@ interface Props {
   /** Solo per le fisse: apre l'elenco delle spese fisse (data, frequenza, ferma). */
   onManageFixed?: () => void;
   /** "Aggiungi spesa": salva la riga nella nota del mese; message = errore o dove è finita. */
-  onAdd: (kind: DetailKind, text: string) => { ok: boolean; message: string | null };
-}
-
-type AddResult = { ok: boolean; message: string | null };
-
-/** "Aggiungi spesa" sotto le voci del mese: tocco, scrivo come nella nota, invio (o Fine) = salvata. */
-function AddRow({ kind, theme, onAdd, saver }: Pick<Props, 'theme' | 'onAdd'> & {
-  kind: DetailKind;
-  /** Per il tasto Fine: salva quello che sto scrivendo. */
-  saver: RefObject<(() => AddResult) | null>;
-}) {
-  const [open, setOpen] = useState(false);
-  const [text, setText] = useState('');
-  const [message, setMessage] = useState<string | null>(null);
-
-  const save = (): AddResult => {
-    const t = text.trim();
-    if (!t) {
-      setOpen(false);
-      return { ok: true, message: null };
-    }
-    const r = onAdd(kind, t);
-    setMessage(r.message);
-    if (r.ok) {
-      setText('');
-      setOpen(false);
-    } // altrimenti manca la cifra: il testo resta, lo completo
-    return r;
-  };
-  useEffect(() => {
-    saver.current = save;
-    return () => {
-      saver.current = null;
-    };
-  });
-
-  return (
-    <View style={styles.add}>
-      {open ? (
-        <TextInput
-          style={[styles.addInput, { color: theme.text, borderBottomColor: theme.orange }]}
-          value={text}
-          onChangeText={(v) => {
-            setText(v);
-            setMessage(null);
-          }}
-          placeholder={kind === 'fixed' ? 'es. palestra 29 il 10' : kind === 'planned' ? 'es. dentista 60 il 28' : 'es. pizza 12,50'}
-          placeholderTextColor={theme.faint}
-          autoFocus
-          autoCorrect={false}
-          returnKeyType="done"
-          submitBehavior="submit"
-          onSubmitEditing={save}
-        />
-      ) : (
-        <Pressable
-          onPress={() => {
-            setMessage(null);
-            setOpen(true);
-          }}
-          hitSlop={8}
-        >
-          <Text style={[styles.addText, { color: theme.orange }]}>Aggiungi spesa</Text>
-        </Pressable>
-      )}
-      {message && <Text style={[styles.addMessage, { color: theme.secondary }]}>{message}</Text>}
-    </View>
-  );
+  onAdd: (kind: AddKind, text: string) => AddResult;
 }
 
 export function DetailSheet({ kind, month, prevMonth, lines, prevLines, theme, onClose, onPick, onToggleForecast, onManageFixed, onAdd }: Props) {
-  const saver = useRef<(() => AddResult) | null>(null);
+  const savers = useRef<Savers>(new Map());
+  const scroll = useRef<ComponentRef<typeof ScrollView>>(null);
+  const content = useRef<ComponentRef<typeof View>>(null);
   if (!kind) return null;
 
   /** Fine o tocco fuori: prima salvo quello che sto scrivendo. Se manca la cifra, con Fine resto qui. */
   const close = (stay: boolean) => {
-    const r = saver.current?.() ?? null;
-    if (r && !r.ok && stay) return;
-    onClose(r?.ok ? r.message : null);
+    const r = saveAll(savers.current);
+    if (!r.ok && stay) return;
+    onClose(r.message);
   };
 
   const pick = (ls: Line[]) =>
@@ -134,7 +70,7 @@ export function DetailSheet({ kind, month, prevMonth, lines, prevLines, theme, o
   const prevTotal = total(prev);
   const diff = curTotal - prevTotal;
 
-  const canAdd = kind === 'spent' || kind === 'planned' || kind === 'fixed';
+  const addKind: AddKind | null = kind === 'spent' || kind === 'planned' || kind === 'fixed' ? kind : null;
   const section = (m: MonthRef, items: Line[], tot: number, add = false) => (
     <View style={styles.section}>
       <View style={styles.sectionHead}>
@@ -175,7 +111,9 @@ export function DetailSheet({ kind, month, prevMonth, lines, prevLines, theme, o
           </Pressable>
         );
       })}
-      {add && <AddRow kind={kind} theme={theme} onAdd={onAdd} saver={saver} />}
+      {add && addKind && (
+        <AddExpense kind={addKind} theme={theme} padding={20} onAdd={onAdd} savers={savers} scroll={scroll} content={content} />
+      )}
     </View>
   );
 
@@ -202,9 +140,11 @@ export function DetailSheet({ kind, month, prevMonth, lines, prevLines, theme, o
         <Text style={[styles.hint, { color: theme.faint }]}>
           Togli la spunta a una voce per non contarla: resta nella nota, ma esce dai totali e dal saldo.
         </Text>
-        <ScrollView style={styles.list} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-          {section(month, cur, curTotal, canAdd)}
+        <ScrollView ref={scroll} style={styles.list} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+          <View ref={content} collapsable={false}>
+          {section(month, cur, curTotal, true)}
           {section(prevMonth, prev, prevTotal)}
+          </View>
         </ScrollView>
         <View style={styles.buttons}>
           <Pressable onPress={() => close(true)} hitSlop={10} style={[styles.btn, { backgroundColor: theme.orange }]}>
@@ -224,10 +164,6 @@ const styles = StyleSheet.create({
   bar: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 20 },
   title: { fontSize: 22, fontWeight: '700' },
   list: { flexGrow: 0, flexShrink: 1 },
-  add: { paddingHorizontal: 20, paddingVertical: 10 },
-  addText: { fontSize: 17, fontWeight: '500' },
-  addInput: { fontSize: 17, borderBottomWidth: 1.5, paddingVertical: 6 },
-  addMessage: { fontSize: 14, marginTop: 6 },
   buttons: { flexDirection: 'row', justifyContent: 'flex-end', paddingHorizontal: 20, marginTop: 12 },
   btn: { paddingHorizontal: 18, paddingVertical: 11, borderRadius: 12 },
   btnText: { fontSize: 17, fontWeight: '600', color: '#fff' },
