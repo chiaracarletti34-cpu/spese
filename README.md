@@ -23,7 +23,7 @@ Scrivi `palestra 35 il 5 ogni mese` e l'app capisce da sola importo, giorno e ri
 ## Cosa fa
 
 - **Totali del mese** sempre in alto: Speso, Previste, Fisse e Saldo totale. Toccandoli si vedono le voci.
-- **Previste**: una spesa con data futura è prevista e ha un avviso. Quando arriva il giorno conta come spesa. Dal menu ↻ si può cambiare a mano tra Spesa e Prevista.
+- **Previste**: una spesa con data futura è prevista e ha un avviso. Quando arriva il giorno conta come spesa.
 - **Fisse**: ogni N giorni, settimane o mesi, scritte nel testo oppure scelte dal menu ↻.
 - **Avvisi** con notifiche locali: da un menu, o a giorno e ora scelti.
 - **Saldo conto** (facoltativo): parte dal saldo scritto e calcola quello previsto a fine mese. Previste e fisse si possono escludere, tutte insieme o una alla volta.

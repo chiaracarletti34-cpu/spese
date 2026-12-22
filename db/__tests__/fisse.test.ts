@@ -385,33 +385,3 @@ describe('previste: quando arriva il giorno diventano spese', () => {
     expect(db.getLine(id)?.status).toBe('done');
   });
 });
-
-describe('menu ↻: Spesa o Prevista a mano, in tutti i mesi', () => {
-  const months = Array.from({ length: 16 }, (_, i) => `${2026 + Math.floor(i / 12)}-${String((i % 12) + 1).padStart(2, '0')}`);
-
-  test.each(months)('%s', (ym) => {
-    const date = `${ym}-15`;
-    const id = db.insertLine({ ...parseLine('tablet 20', NOW, { y: 2026, m: 12 }), date }, 'done');
-    // a mano prevista, con il giorno già arrivato: resta, anche nei giorni dopo
-    db.setStatus(id, 'planned', date);
-    db.settlePlanned(date);
-    db.settlePlanned('2030-01-01');
-    expect(db.getLine(id)?.status).toBe('planned');
-    // cancellata e rimessa con Annulla: resta prevista
-    const saved = db.getLine(id)!;
-    db.deleteLine(id);
-    db.restoreLine(saved);
-    db.settlePlanned('2030-01-01');
-    expect(db.getLine(id)?.status).toBe('planned');
-    // le do un'altra data: arrivato quel giorno diventa spesa da sola
-    db.setDate(id, '2030-02-10', 'planned', saved.raw);
-    db.settlePlanned('2030-02-09');
-    expect(db.getLine(id)?.status).toBe('planned');
-    db.settlePlanned('2030-02-11');
-    expect(db.getLine(id)?.status).toBe('done');
-    // e di nuovo spesa a mano
-    db.setStatus(id, 'planned', '2030-02-10');
-    db.setStatus(id, 'done');
-    expect(db.getLine(id)?.status).toBe('done');
-  });
-});

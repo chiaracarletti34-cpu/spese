@@ -2,7 +2,7 @@
 import { Modal, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import type { Theme } from '../lib/theme';
 
-export interface MenuItem { label: string; checked?: boolean; onPress: () => void; separatorBefore?: boolean; faint?: boolean; /** Titoletto sopra la voce. */ heading?: string }
+export interface MenuItem { label: string; checked?: boolean; onPress: () => void; separatorBefore?: boolean; faint?: boolean }
 
 interface Props {
   visible: boolean;
@@ -18,7 +18,7 @@ const ROW = 50;
 
 export function AlertMenu({ visible, anchorY, title, items, theme, onClose }: Props) {
   const { height } = useWindowDimensions();
-  const menuH = Math.min(items.length * ROW + (title ? 36 : 0) + items.filter((i) => i.heading).length * 36 + 12, height * 0.7);
+  const menuH = Math.min(items.length * ROW + (title ? 36 : 0) + 12, height * 0.7);
   // sotto la campanella se c'è spazio, altrimenti sopra
   const top = anchorY + 20 + menuH < height - 40 ? anchorY + 20 : Math.max(60, anchorY - menuH - 10);
 
@@ -31,7 +31,6 @@ export function AlertMenu({ visible, anchorY, title, items, theme, onClose }: Pr
           {items.map((it, i) => (
             <View key={i}>
               {it.separatorBefore && <View style={[styles.sep, { backgroundColor: theme.separator }]} />}
-              {it.heading && <Text style={[styles.title, { color: theme.secondary }]} numberOfLines={2}>{it.heading}</Text>}
               <Pressable
                 onPress={() => {
                   onClose();
