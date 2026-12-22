@@ -1,5 +1,7 @@
 # Spese
 
+Un progetto di **Chiara Carletti** · © 2026
+
 App per segnare le spese, semplice come l'app Note: una pagina per mese, una riga per spesa, scritta in linguaggio libero.
 
 Scrivi `palestra 35 il 5 ogni mese` e l'app capisce da sola importo, giorno e ricorrenza. Niente account, niente server, niente collegamento alla banca: tutto resta sul dispositivo.
@@ -57,4 +59,4 @@ React Native, Expo SDK 58, TypeScript, expo-sqlite, expo-notifications, Jest.
 
 ## Licenza
 
-Tutti i diritti riservati: il codice si può leggere, non copiare o riusare. Vedi [LICENSE](LICENSE).
+© 2026 Chiara Carletti. Tutti i diritti riservati: il codice si può leggere, non copiare o riusare. Vedi [LICENSE](LICENSE).
