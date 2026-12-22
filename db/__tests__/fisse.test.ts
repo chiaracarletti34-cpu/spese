@@ -244,7 +244,7 @@ describe('cancellata in un mese, poi cambio la data in un mese prima: ricompare'
   });
 });
 
-describe('i passaggi di Chiara: 3 dicembre, cancello gennaio, metto il 9 e poi il 2', () => {
+describe('3 dicembre, cancello gennaio, metto il 9 e poi il 2', () => {
   const months = (day: string) => ['2026-12', '2027-01', '2027-02', '2027-03', '2027-04'].map((m) => `${m}-${day}`);
 
   test('riga per riga', () => {
