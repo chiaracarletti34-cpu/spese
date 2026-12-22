@@ -338,9 +338,21 @@ export default function NoteScreen() {
       reload();
       showToast({ message: `Fissa: ${p0.description || 'spesa'}, ${ruleLabel(day, every, ymOf(line.date), unit, line.date)}` });
     };
-    items.push({ label: 'Non si ripete', checked: true, onPress: () => {} });
+    // Fissa già ferma: "Ferma" c'è lo stesso, con la spunta; scegliendo una frequenza riparte
+    const stoppedId = line.recurringId;
+    items.push({
+      label: 'Non si ripete',
+      checked: stoppedId === null,
+      onPress: () => {
+        if (stoppedId === null) return;
+        removeRecurrence(stoppedId, ymOf(line.date), todayIso()).forEach((l) => cancelReminder(l));
+        reload();
+        showToast({ message: 'Ora è una riga normale' });
+      },
+    });
     for (const o of REPEAT_OPTIONS) items.push({ label: o.label, onPress: () => makeFixed(o.unit, o.every) });
     items.push({ label: 'Personalizza…', onPress: () => askCustomRepeat(makeFixed) });
+    if (stoppedId !== null) items.push({ label: 'Ferma dai prossimi mesi', checked: true, separatorBefore: true, onPress: () => {} });
     return { title: `Ogni quanto? · dal ${Number(line.date.slice(8, 10))}`, items };
   };
 
@@ -525,7 +537,7 @@ export default function NoteScreen() {
       return;
     }
     if (pick.mode === 'date') {
-      // tocco sulla data: cambia solo questa riga; una fissa portata in un mese prima (o che era ferma) invece riparte da lì
+      // tocco sulla data: una fissa riparte da lì, e i mesi dopo la seguono
       changeDate(l, dateText);
       return;
     }
@@ -956,14 +968,15 @@ export default function NoteScreen() {
   };
 
   /**
-   * Vero se con questa data la fissa deve ripartire: la porto in un mese prima di quello della riga (o prima di
-   * quando è partita), era ferma (↻ → Ferma),
-   * o in un mese dopo l'avevo cancellata: cambiando la data ricompare anche lì.
+   * Vero se con questa data la fissa riparte, e i mesi dopo la seguono: altro giorno dello stesso mese, un mese prima
+   * (o prima di quando è partita), era ferma (↻ → Ferma), o in un mese dopo l'avevo cancellata (ricompare anche lì).
+   * Portata a un mese dopo, invece, si sposta solo quella riga (pago più tardi).
    */
   const restartsFixed = (line: Line, date: string): boolean => {
     if (line.recurringId === null) return false;
     const rule = listRecurring().find((r) => r.id === line.recurringId);
     if (!rule) return ruleDay(line.recurringId) !== null; // la regola c'è ma è ferma
+    if (ymOf(date) === ymOf(line.date) && date !== line.date) return true;
     return ymOf(date) < ymOf(line.date) || ymOf(date) < rule.startYm || hasDeletedAfter(rule.id, line.date);
   };
 
@@ -974,6 +987,7 @@ export default function NoteScreen() {
     const restore = undo ?? snapshotRule(ruleId);
     startRuleFrom(ruleId, line.id, date, todayIso()).forEach((l) => cancelReminder(l));
     refreshFixed();
+    plannedOfRule(ruleId, todayIso()).forEach((id) => sync(id)); // avvisi sul nuovo giorno
     reload();
     const m = monthOf(date);
     showToast({

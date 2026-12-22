@@ -745,8 +745,9 @@ export function snapshotRule(ruleId: number): () => void {
 }
 
 /**
- * La data di una riga fissa spostata in un mese prima ("in realtà è dal 10 ottobre"): la fissa parte da lì.
- * Le righe dei mesi già creati restano nel loro mese; quelle che mancano le crea ensureRecurring.
+ * Nuova data su una riga fissa ("in realtà è dal 10 ottobre", "non il 3 ma il 9"): la fissa riparte da lì.
+ * Le righe dei mesi dopo restano (con importo, avvisi e spunte) e prendono il nuovo giorno; quelle che mancano,
+ * anche perché cancellate, le ricrea ensureRecurring.
  * Se con la nuova partenza un mese (o un giorno) non tocca più, la sua riga se ne va. Restituisce le righe tolte.
  * Se la fissa era ferma riparte, e ricompare anche nei mesi dopo.
  */
@@ -773,8 +774,7 @@ export function startRuleFrom(ruleId: number, lineId: number, date: string, toda
       if (l.id !== lineId && (byDate(unit) ? l.date < date : ymOf(l.date) < ymOf(date))) continue; // prima della partenza: resta
       const key = keyOf(l.date);
       if (due.has(key) && !taken.has(key)) {
-        // stesso mese: il giorno cambia solo per la riga toccata e per quella del mese di partenza
-        place(l, l.id === lineId || key === keyOf(date) ? due.get(key)! : l.date);
+        place(l, due.get(key)!);
       } else if (l.id === lineId && !taken.has(keyOf(date))) {
         place(l, date);
       } else {
@@ -782,8 +782,13 @@ export function startRuleFrom(ruleId: number, lineId: number, date: string, toda
         gone.push(l);
       }
     }
+    db.runSync('UPDATE recurring SET start_ym = ?, start_date = ?, day = CASE WHEN ? THEN day ELSE ? END WHERE id = ?',
+      ymOf(date), date, byDate(unit) ? 1 : 0, day, ruleId);
+    // creati = solo i mesi che hanno ancora una riga: gli altri tornano
+    db.runSync('DELETE FROM recurring_log WHERE recurring_id = ?', ruleId);
+    for (const key of taken) db.runSync('INSERT INTO recurring_log (recurring_id, ym) VALUES (?, ?)', ruleId, key);
   });
-  return [...gone, ...setRuleSchedule(ruleId, unit, every, date, today)];
+  return gone;
 }
 
 /** Data della prossima riga ancora da pagare di una fissa (da oggi in poi), o null. */

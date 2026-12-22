@@ -241,3 +241,46 @@ describe('cancellata in un mese, poi cambio la data in un mese prima: ricompare'
     expect(db.hasDeletedAfter(ruleId, '2026-12-10')).toBe(false);
   });
 });
+
+describe('i passaggi di Chiara: 3 dicembre, cancello gennaio, metto il 9 e poi il 2', () => {
+  const months = (day: string) => ['2026-12', '2027-01', '2027-02', '2027-03', '2027-04'].map((m) => `${m}-${day}`);
+
+  test('riga per riga', () => {
+    write('palestra 29 euro 3 dicembre ogni mese', { y: 2026, m: 12 });
+    expect(pages()).toEqual(months('03'));
+    db.deleteLine(rowOf('2027-01').id);
+    refresh('2027-04');
+    expect(pages()).toEqual(months('03').filter((d) => d !== '2027-01-03')); // manca solo gennaio
+    startFrom('2026-12', '2026-12-09');
+    expect(pages()).toEqual(months('09')); // gennaio è tornato
+    startFrom('2026-12', '2026-12-02');
+    expect(pages()).toEqual(months('02')); // tutti seguono
+    db.stopRecurring(ruleId, rowOf('2026-12').date); // Ferma
+    refresh('2027-04');
+    expect(pages()).toEqual(['2026-12-02']);
+    startFrom('2026-12', '2026-12-09'); // e riparte
+    expect(pages()).toEqual(months('09'));
+  });
+
+  test('vale partendo da qualsiasi mese', () => {
+    for (let m = 1; m <= 12; m++) {
+      const mm = String(m).padStart(2, '0');
+      write('palestra 29 euro il 3 di ogni mese', { y: 2026, m });
+      const next = m === 12 ? '2027-01' : `2026-${String(m + 1).padStart(2, '0')}`;
+      const all = pages();
+      db.deleteLine(rowOf(next).id);
+      refresh('2027-04');
+      expect(pages()).toEqual(all.filter((d) => !d.startsWith(next)));
+      startFrom(`2026-${mm}`, `2026-${mm}-09`);
+      expect(pages()).toEqual(all.map((d) => `${d.slice(0, 8)}09`));
+    }
+  });
+
+  test('un importo cambiato in un mese dopo resta', () => {
+    write('palestra 29 euro il 3 di ogni mese', { y: 2026, m: 12 });
+    const feb = rowOf('2027-02');
+    db.updateLine(feb.id, { ...parseLine('palestra 35 euro', NOW, { y: 2027, m: 2 }), date: feb.date }, 'planned');
+    startFrom('2026-12', '2026-12-09');
+    expect(rowOf('2027-02')).toMatchObject({ date: '2027-02-09', amountCents: 3500 });
+  });
+});
