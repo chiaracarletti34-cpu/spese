@@ -30,6 +30,8 @@ export interface Line {
   reminder?: string | null;
   /** Pallino come in Note: null = nessuno, 0 = vuoto, 1 = spuntato. */
   checkbox?: number | null;
+  /** Segnata a mano come prevista in questo giorno (già arrivato): resta prevista finché non la cambio io. */
+  keepDate?: string | null;
 }
 
 interface Row {
@@ -43,11 +45,12 @@ interface Row {
   style?: string | null;
   reminder?: string | null;
   checkbox?: number | null;
+  keep_date?: string | null;
 }
 
 const db = SQLite.openDatabaseSync('spese.db');
 
-const SCHEMA_VERSION = 14;
+const SCHEMA_VERSION = 15;
 
 export function initDb() {
   const v = db.getFirstSync<{ user_version: number }>('PRAGMA user_version')?.user_version ?? 0;
@@ -160,6 +163,10 @@ export function initDb() {
     db.execSync("ALTER TABLE recurring ADD COLUMN unit TEXT NOT NULL DEFAULT 'month';");
     db.execSync('ALTER TABLE recurring ADD COLUMN start_date TEXT;');
   }
+  if (v < 15) {
+    // v15: prevista scelta a mano dal menu ↻, con una data di oggi o passata
+    db.execSync('ALTER TABLE lines ADD COLUMN keep_date TEXT;');
+  }
   if (v < SCHEMA_VERSION) db.execSync(`PRAGMA user_version = ${SCHEMA_VERSION};`);
 }
 
@@ -178,6 +185,7 @@ const toLine = (r: Row): Line => ({
   style: r.style ?? '',
   reminder: r.reminder ?? null,
   checkbox: r.checkbox ?? null,
+  keepDate: r.keep_date ?? null,
   status: r.status as Status,
   notificationId: r.notification_id,
   createdAt: r.created_at,
@@ -231,6 +239,7 @@ export function restoreLine(l: Line) {
     l.rangeCents?.[0] ?? null, l.rangeCents?.[1] ?? null, l.date, l.tag, l.status, l.notificationId, l.createdAt, l.inForecast ? 1 : 0, l.recurringId,
   );
   if (l.style) setLineStyle(l.id, l.style);
+  if (l.keepDate) setStatus(l.id, l.status, l.keepDate);
 }
 
 /** Stile del testo di una riga: "b", "i", "s" in qualsiasi combinazione ("" = normale). */
@@ -242,8 +251,9 @@ export function setNotificationId(id: number, notificationId: string | null) {
   db.runSync('UPDATE lines SET notification_id = ? WHERE id = ?', notificationId, id);
 }
 
-export function setStatus(id: number, status: Status) {
-  db.runSync('UPDATE lines SET status = ? WHERE id = ?', status, id);
+/** keepDate = la sua data, se la segno prevista a mano quando il giorno è già arrivato; se poi cambio data non vale più. */
+export function setStatus(id: number, status: Status, keepDate: string | null = null) {
+  db.runSync('UPDATE lines SET status = ?, keep_date = ? WHERE id = ?', status, keepDate, id);
 }
 
 /** Cifra vera al posto della stima: l'importo diventa preciso e il testo della riga si aggiorna. */
@@ -536,14 +546,15 @@ const nextYm = (ym: string) => {
 
 /**
  * Previste (non fisse): quando arriva il giorno diventano spese/entrate fatte.
- * Quelle scritte oggi per oggi ("devo pagare…", o aggiunte da Previste) restano previste fino a domani.
+ * Quelle scritte oggi per oggi ("devo pagare…", o aggiunte da Previste) restano previste fino a domani;
+ * quelle segnate a mano come previste (menu ↻) finché non le cambio io.
  */
 export function settlePlanned(today: string) {
   const [y, m, d] = today.split('-').map(Number);
   const midnight = new Date(y, m - 1, d).toISOString();
   db.runSync(
     `UPDATE lines SET status = 'done' WHERE recurring_id IS NULL AND status = 'planned' AND kind IN ('expense', 'income')
-       AND (date < ? OR (date = ? AND created_at < ?))`,
+       AND (keep_date IS NULL OR keep_date <> date) AND (date < ? OR (date = ? AND created_at < ?))`,
     today, today, midnight,
   );
 }

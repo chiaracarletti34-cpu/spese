@@ -341,7 +341,17 @@ export default function NoteScreen() {
     };
     // Fissa già ferma: "Ferma" c'è lo stesso, con la spunta; scegliendo una frequenza riparte
     const stoppedId = line.recurringId;
+    const every = `Ogni quanto? · dal ${Number(line.date.slice(8, 10))}`;
+    // Spesa / Prevista: cambio a mano (le fisse no, seguono la loro data)
+    const canSwitch = stoppedId === null && line.amountCents !== null && (line.kind === 'expense' || line.kind === 'income');
+    if (canSwitch) {
+      const planned = line.status === 'planned';
+      items.push({ label: line.kind === 'income' ? 'Entrata' : 'Spesa', checked: !planned, onPress: () => planned && markDone(line) });
+      items.push({ label: 'Prevista', checked: planned, onPress: () => !planned && markPlanned(line) });
+    }
     items.push({
+      separatorBefore: canSwitch,
+      heading: canSwitch ? every : undefined,
       label: 'Non si ripete',
       checked: stoppedId === null,
       onPress: () => {
@@ -354,7 +364,7 @@ export default function NoteScreen() {
     for (const o of REPEAT_OPTIONS) items.push({ label: o.label, onPress: () => makeFixed(o.unit, o.every) });
     items.push({ label: 'Personalizza…', onPress: () => askCustomRepeat(makeFixed) });
     if (stoppedId !== null) items.push({ label: 'Ferma dai prossimi mesi', checked: true, separatorBefore: true, onPress: () => {} });
-    return { title: `Ogni quanto? · dal ${Number(line.date.slice(8, 10))}`, items };
+    return { title: canSwitch ? undefined : every, items };
   };
 
   /** "Togli ricorrenza" dal pannello: la riga resta, normale; la fissa e i mesi futuri non pagati spariscono. */
@@ -649,7 +659,7 @@ export default function NoteScreen() {
     } else apply(cur?.time ?? '');
   };
 
-  const [rowMenu, setRowMenu] = useState<{ y: number; title: string; items: MenuItem[] } | null>(null);
+  const [rowMenu, setRowMenu] = useState<{ y: number; title?: string; items: MenuItem[] } | null>(null);
   const alertsOf = (l: Line) =>
     parseLineAlerts(l.recurringId !== null ? getRuleReminder(l.recurringId) : l.reminder, reminderCfg.hour);
   // ---- "Personalizza…" della campanella: giorno e ora scelti con calendario e rotella ----
@@ -1021,8 +1031,27 @@ export default function NoteScreen() {
       message: 'Segnata come fatta',
       actionLabel: 'Annulla',
       onAction: () => {
-        setStatus(line.id, 'planned');
+        setStatus(line.id, 'planned', line.keepDate);
         if (line.checkbox != null) setCheckbox(line.id, 0);
+        reload();
+        sync(line.id);
+        setToast(null);
+      },
+    });
+  };
+
+  /** Menu ↻ → Prevista: torna tra le previste. Se il giorno è già arrivato, ci resta finché non la cambio. */
+  const markPlanned = (line: Line) => {
+    setStatus(line.id, 'planned', line.date <= todayIso() ? line.date : null);
+    if (line.checkbox === 1) setCheckbox(line.id, 0);
+    reload();
+    sync(line.id);
+    showToast({
+      message: 'Ora è prevista',
+      actionLabel: 'Annulla',
+      onAction: () => {
+        setStatus(line.id, line.status, line.keepDate);
+        if (line.checkbox === 1) setCheckbox(line.id, 1);
         reload();
         sync(line.id);
         setToast(null);
