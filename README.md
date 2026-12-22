@@ -1,4 +1,4 @@
-# Spese
+# Spicci
 
 Un progetto di **Chiara Carletti** · © 2026
 

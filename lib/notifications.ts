@@ -163,7 +163,7 @@ export async function askPermission(): Promise<PermissionState> {
 export async function sendTestNotification(): Promise<'ok' | 'denied'> {
   if (!(await ensurePermission())) return 'denied';
   await Notifications.scheduleNotificationAsync({
-    content: { title: 'Spese', body: notificationTestBody() },
+    content: { title: 'Spicci', body: notificationTestBody() },
     trigger: {
       type: Notifications.SchedulableTriggerInputTypes.TIME_INTERVAL,
       seconds: 5,
