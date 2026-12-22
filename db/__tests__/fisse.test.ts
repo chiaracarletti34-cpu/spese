@@ -210,3 +210,34 @@ describe('cancellare e fermare', () => {
     expect(pages()).toEqual(['2026-12-10', '2027-01-10', '2027-02-10']);
   });
 });
+
+describe('cancellata in un mese, poi cambio la data in un mese prima: ricompare', () => {
+  test.each([
+    ['2027-01', '2026-12-15', ['2026-12-15', '2027-01-15', '2027-02-15', '2027-03-15', '2027-04-15']],
+    ['2027-03', '2026-12-15', ['2026-12-15', '2027-01-15', '2027-02-15', '2027-03-15', '2027-04-15']],
+    ['2027-01', '2026-10-10', ['2026-10-10', ...tail]],
+  ])('cancellata in %s, nuova data %s', (deleted, date, expected) => {
+    write('palestra 29 euro il 10 di ogni mese', { y: 2026, m: 12 });
+    const dec = rowOf('2026-12');
+    expect(db.hasDeletedAfter(ruleId, dec.date)).toBe(false);
+    db.deleteLine(rowOf(deleted).id);
+    refresh('2027-04');
+    expect(db.hasDeletedAfter(ruleId, dec.date)).toBe(true);
+    startFrom('2026-12', date);
+    expect(pages()).toEqual(expected);
+    expect(db.hasDeletedAfter(ruleId, date)).toBe(false);
+  });
+
+  test('una riga solo spostata a un altro mese non è cancellata', () => {
+    write('palestra 29 euro il 10 di ogni mese', { y: 2026, m: 12 });
+    const jan = rowOf('2027-01');
+    db.setDate(jan.id, '2027-02-03', 'planned', jan.raw);
+    expect(db.hasDeletedAfter(ruleId, '2026-12-10')).toBe(false);
+  });
+
+  test('cancellata in un mese prima di quello che cambio: resta cancellata', () => {
+    write('palestra 29 euro il 10 di ogni mese', { y: 2026, m: 10 });
+    db.deleteLine(rowOf('2026-11').id);
+    expect(db.hasDeletedAfter(ruleId, '2026-12-10')).toBe(false);
+  });
+});

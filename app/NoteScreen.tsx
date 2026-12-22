@@ -10,7 +10,7 @@ import * as Clipboard from 'expo-clipboard';
 import {
   createRecurring, plannedForCalendar, setPositions, removeRecurrence, setDate, plannedFromIds, type CalendarItem, settleFixed, deleteBalances, deleteLine, ensureRecurring, listRecurring, stopRecurring, updateRecurring,
   type RecurringRule, getSetting, setSetting, getLine, getRuleReminder, plannedOfRule, upcomingPlanned, setCheckbox, settlePlanned, setLineReminder, setRuleReminder, getTagColors, hasBalance, insertBalance, setInForecast, setTagColor, insertLine, listMonth, listMovements, monthSummaries, restoreLine, setExactAmount, setStatus,
-  updateLine, type Line, type MonthSummary, setLineStyle, setRuleSchedule, nextDateOfRule, ruleDay, snapshotRule, startRuleFrom,
+  updateLine, type Line, type MonthSummary, setLineStyle, setRuleSchedule, nextDateOfRule, hasDeletedAfter, ruleDay, snapshotRule, startRuleFrom,
 } from '../db';
 import { AccountSheet } from '../components/AccountSheet';
 import { NotificationsSheet } from '../components/NotificationsSheet';
@@ -957,13 +957,14 @@ export default function NoteScreen() {
 
   /**
    * Vero se con questa data la fissa deve ripartire: la porto in un mese prima di quello della riga (o prima di
-   * quando è partita), oppure era ferma (↻ → Ferma).
+   * quando è partita), era ferma (↻ → Ferma),
+   * o in un mese dopo l'avevo cancellata: cambiando la data ricompare anche lì.
    */
   const restartsFixed = (line: Line, date: string): boolean => {
     if (line.recurringId === null) return false;
     const rule = listRecurring().find((r) => r.id === line.recurringId);
     if (!rule) return ruleDay(line.recurringId) !== null; // la regola c'è ma è ferma
-    return (ymOf(date) < ymOf(line.date) || ymOf(date) < rule.startYm);
+    return ymOf(date) < ymOf(line.date) || ymOf(date) < rule.startYm || hasDeletedAfter(rule.id, line.date);
   };
 
   /** "In realtà è dal 10 ottobre": la fissa parte da quella data e compare in tutti i mesi dopo. */

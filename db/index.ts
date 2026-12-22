@@ -708,6 +708,20 @@ export function setRuleSchedule(ruleId: number, unit: Unit, every: number, ancho
   return gone;
 }
 
+/**
+ * Vero se dopo "date" ho cancellato a mano qualche riga di questa fissa: risultano più mesi creati che righe.
+ * (Una riga solo spostata in un altro mese non conta: la riga c'è ancora.)
+ */
+export function hasDeletedAfter(ruleId: number, date: string): boolean {
+  const row = db.getFirstSync<RuleRow>('SELECT * FROM recurring WHERE id = ?', ruleId);
+  if (!row) return false;
+  const keyOf = (iso: string) => (byDate(toRule(row).unit) ? iso : ymOf(iso));
+  const after = keyOf(date);
+  const created = db.getAllSync<{ ym: string }>('SELECT ym FROM recurring_log WHERE recurring_id = ?', ruleId).filter((x) => x.ym > after);
+  const left = db.getAllSync<{ date: string }>('SELECT date FROM lines WHERE recurring_id = ?', ruleId).filter((x) => keyOf(x.date) > after);
+  return created.length > left.length;
+}
+
 /** Fotografia di una fissa (regola, righe, mesi creati): la funzione restituita la rimette com'era ("Annulla"). */
 export function snapshotRule(ruleId: number): () => void {
   type Any = Record<string, string | number | null>;
