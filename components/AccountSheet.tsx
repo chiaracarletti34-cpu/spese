@@ -65,7 +65,30 @@ export function AccountSheet(p: Props) {
   };
 
   // Tutto quello che succede dopo il saldo (fatte da quel giorno, previste e fisse fino a fine mese).
-  const coming = p.items;
+  const fixed = p.items.filter((m) => m.fixed);
+  const planned = p.items.filter((m) => !m.fixed && m.status === 'planned');
+  const done = p.items.filter((m) => !m.fixed && m.status !== 'planned');
+
+  /** Una voce con la sua casella; off = interruttore del gruppo spento: resta visibile ma sbiadita e non conta. */
+  const row = (m: Movement, off: boolean) => {
+    const on = m.inForecast !== false && !off;
+    const income = m.amountCents < 0;
+    return (
+      // Come in "Da spendere": casella spuntata = la conto; tocco sulla casella o sulla voce = non la conto / la riconto
+      <Pressable key={m.id} disabled={off} onPress={() => p.onToggle(m.id)} style={[styles.line, styles.mRowFull, !on && styles.dim]}>
+        <View style={[styles.check, { borderColor: theme.orange }, on && { backgroundColor: theme.orange }]}>
+          {on && <Text style={styles.checkMark}>✓</Text>}
+        </View>
+        <Text style={[styles.mDate, { color: theme.secondary }]}>{dm(m.date)}</Text>
+        <Text style={[styles.mDesc, { color: m.status === 'planned' ? theme.orange : theme.text }]} numberOfLines={1}>
+          {m.description || (income ? 'entrata' : 'spesa')}
+        </Text>
+        <Text style={[styles.mAmount, { color: income ? theme.green : m.isEstimate ? theme.faint : theme.secondary }, !on && styles.strike]}>
+          {income ? '+' : ''}{formatEuro(Math.abs(m.amountCents))}
+        </Text>
+      </Pressable>
+    );
+  };
 
   // Il saldo come l'ho scritto, con il suo giorno.
   const shownToday = p.anchor?.amountCents ?? current ?? 0;
@@ -119,37 +142,26 @@ export function AccountSheet(p: Props) {
         )}
       </View>
 
-      <View style={styles.line}>
-        <Text style={[styles.lineLabel, { color: theme.text }]}>Previste</Text>
-        <Switch value={p.countPlanned} onValueChange={p.onCountPlanned} />
-      </View>
-      <View style={styles.line}>
-        <Text style={[styles.lineLabel, { color: theme.text }]}>Fisse</Text>
-        <Switch value={p.countFixed} onValueChange={p.onCountFixed} />
-      </View>
-
+      {/* Ogni voce sotto il suo gruppo: l'interruttore vale per tutte, la casella per una sola */}
       <ScrollView style={styles.list}>
-        {coming.map((m) => {
-          // interruttore spento: la voce resta visibile ma sbiadita e non conta
-          const off = m.fixed ? !p.countFixed : m.status === 'planned' && !p.countPlanned;
-          const on = m.inForecast !== false && !off;
-          const income = m.amountCents < 0;
-          return (
-            // Come in "Da spendere": casella spuntata = la conto; tocco sulla casella o sulla voce = non la conto / la riconto
-            <Pressable key={m.id} disabled={off} onPress={() => p.onToggle(m.id)} style={[styles.line, styles.mRowFull, !on && styles.dim]}>
-              <View style={[styles.check, { borderColor: theme.orange }, on && { backgroundColor: theme.orange }]}>
-                {on && <Text style={styles.checkMark}>✓</Text>}
-              </View>
-              <Text style={[styles.mDate, { color: theme.secondary }]}>{dm(m.date)}</Text>
-              <Text style={[styles.mDesc, { color: m.status === 'planned' ? theme.orange : theme.text }]} numberOfLines={1}>
-                {m.description || (income ? 'entrata' : 'spesa')}
-              </Text>
-              <Text style={[styles.mAmount, { color: income ? theme.green : m.isEstimate ? theme.faint : theme.secondary }, !on && styles.strike]}>
-                {income ? '+' : ''}{formatEuro(Math.abs(m.amountCents))}
-              </Text>
-            </Pressable>
-          );
-        })}
+        <View style={styles.line}>
+          <Text style={[styles.lineLabel, styles.group, { color: theme.text }]}>Previste</Text>
+          <Switch value={p.countPlanned} onValueChange={p.onCountPlanned} />
+        </View>
+        {planned.map((m) => row(m, !p.countPlanned))}
+        <View style={styles.line}>
+          <Text style={[styles.lineLabel, styles.group, { color: theme.text }]}>Fisse</Text>
+          <Switch value={p.countFixed} onValueChange={p.onCountFixed} />
+        </View>
+        {fixed.map((m) => row(m, !p.countFixed))}
+        {done.length > 0 && (
+          <View style={styles.line}>
+            <Text style={[styles.lineLabel, styles.group, { color: theme.text }]}>
+              {done.some((m) => m.amountCents < 0) ? 'Già fatte' : 'Già spese'}
+            </Text>
+          </View>
+        )}
+        {done.map((m) => row(m, false))}
       </ScrollView>
 
       {p.endValue && (
@@ -225,7 +237,8 @@ const styles = StyleSheet.create({
   card: { borderTopLeftRadius: 20, borderTopRightRadius: 20, padding: 22, paddingBottom: 34, maxHeight: '88%' },
   title: { fontSize: 22, fontWeight: '700' },
   help: { fontSize: 14, lineHeight: 19, marginTop: 6 },
-  list: { flexGrow: 0, maxHeight: 340 },
+  list: { flexGrow: 0, flexShrink: 1, maxHeight: 420 },
+  group: { fontWeight: '600' },
   listContent: { paddingBottom: 6 },
   anchor: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', borderRadius: 12, paddingHorizontal: 14, paddingVertical: 12 },
   anchorLabel: { fontSize: 15 },
