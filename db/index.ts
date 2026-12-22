@@ -739,6 +739,7 @@ export function snapshotRule(ruleId: number): () => void {
  * La data di una riga fissa spostata in un mese prima ("in realtà è dal 10 ottobre"): la fissa parte da lì.
  * Le righe dei mesi già creati restano nel loro mese; quelle che mancano le crea ensureRecurring.
  * Se con la nuova partenza un mese (o un giorno) non tocca più, la sua riga se ne va. Restituisce le righe tolte.
+ * Se la fissa era ferma (cancellata in un altro mese) riparte, e ricompare anche nei mesi dopo.
  */
 export function startRuleFrom(ruleId: number, lineId: number, date: string, today: string): Line[] {
   const row = db.getFirstSync<RuleRow>('SELECT * FROM recurring WHERE id = ?', ruleId);
@@ -756,10 +757,11 @@ export function startRuleFrom(ruleId: number, lineId: number, date: string, toda
     if (iso !== l.date) db.runSync('UPDATE lines SET date = ?, status = ? WHERE id = ?', iso, iso > today ? 'planned' : 'done', l.id);
   };
   db.withTransactionSync(() => {
+    db.runSync('UPDATE recurring SET end_ym = NULL WHERE id = ?', ruleId);
     // la riga toccata per ultima: se il suo mese non tocca più, prende il posto della prima
     const ordered = [...rows.filter((l) => l.id !== lineId), ...rows.filter((l) => l.id === lineId)];
     for (const l of ordered) {
-      if (byDate(unit) ? l.date < date : ymOf(l.date) < ymOf(date)) continue; // prima della partenza: resta
+      if (l.id !== lineId && (byDate(unit) ? l.date < date : ymOf(l.date) < ymOf(date))) continue; // prima della partenza: resta
       const key = keyOf(l.date);
       if (due.has(key) && !taken.has(key)) {
         // stesso mese: il giorno cambia solo per la riga toccata e per quella del mese di partenza

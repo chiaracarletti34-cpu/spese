@@ -10,7 +10,7 @@ import * as Clipboard from 'expo-clipboard';
 import {
   createRecurring, plannedForCalendar, setPositions, removeRecurrence, resumeRecurring, setDate, plannedFromIds, type CalendarItem, settleFixed, deleteBalances, deleteLine, ensureRecurring, listRecurring, stopRecurring, updateRecurring,
   type RecurringRule, getSetting, setSetting, getLine, getRuleReminder, plannedOfRule, upcomingPlanned, setCheckbox, settlePlanned, setLineReminder, setRuleReminder, getTagColors, hasBalance, insertBalance, setInForecast, setTagColor, insertLine, listMonth, listMovements, monthSummaries, restoreLine, setExactAmount, setStatus,
-  updateLine, type Line, type MonthSummary, setLineStyle, setRuleSchedule, nextDateOfRule, snapshotRule, startRuleFrom,
+  updateLine, type Line, type MonthSummary, setLineStyle, setRuleSchedule, nextDateOfRule, ruleDay, snapshotRule, startRuleFrom,
 } from '../db';
 import { AccountSheet } from '../components/AccountSheet';
 import { NotificationsSheet } from '../components/NotificationsSheet';
@@ -525,7 +525,7 @@ export default function NoteScreen() {
       return;
     }
     if (pick.mode === 'date') {
-      // tocco sulla data: cambia solo questa riga; una fissa portata in un mese prima invece parte da lì
+      // tocco sulla data: cambia solo questa riga; una fissa portata in un mese prima (o che era ferma) invece riparte da lì
       changeDate(l, dateText);
       return;
     }
@@ -972,7 +972,7 @@ export default function NoteScreen() {
     }
     // Fissa con una data di un mese prima scritta nel testo: il testo nuovo resta qui, la fissa parte da quella data
     const undoFixed = line.recurringId !== null ? snapshotRule(line.recurringId) : undefined;
-    if (p.hasExplicitDate && movesFixedBack(line, p.date) && p.kind !== 'balance') {
+    if (p.hasExplicitDate && restartsFixed(line, p.date) && p.kind !== 'balance') {
       const raw = instanceRaw({ ...p, kind: p.kind, amountCents: p.amountCents ?? 0 });
       updateLine(line.id, { ...p, date: line.date, raw }, line.status);
       startFixedFrom(line, p.date, undoFixed);
@@ -989,15 +989,20 @@ export default function NoteScreen() {
     notifyIfMoved(p.date, undoEdit(line));
   };
 
-  /** Vero se la data porta una fissa in un mese prima di quello della riga (o prima di quando è partita). */
-  const movesFixedBack = (line: Line, date: string): boolean => {
-    const rule = line.recurringId !== null ? listRecurring().find((r) => r.id === line.recurringId) : undefined;
-    return !!rule && (ymOf(date) < ymOf(line.date) || ymOf(date) < rule.startYm);
+  /**
+   * Vero se con questa data la fissa deve ripartire: la porto in un mese prima di quello della riga (o prima di
+   * quando è partita), oppure era ferma perché l'avevo cancellata in un altro mese.
+   */
+  const restartsFixed = (line: Line, date: string): boolean => {
+    if (line.recurringId === null) return false;
+    const rule = listRecurring().find((r) => r.id === line.recurringId);
+    if (!rule) return ruleDay(line.recurringId) !== null; // la regola c'è ma è ferma
+    return (ymOf(date) < ymOf(line.date) || ymOf(date) < rule.startYm);
   };
 
   /** "In realtà è dal 10 ottobre": la fissa parte da quella data e compare in tutti i mesi dopo. */
   const startFixedFrom = (line: Line, date: string, undo?: () => void): boolean => {
-    if (line.recurringId === null || !movesFixedBack(line, date)) return false;
+    if (line.recurringId === null || !restartsFixed(line, date)) return false;
     const ruleId = line.recurringId;
     const restore = undo ?? snapshotRule(ruleId);
     startRuleFrom(ruleId, line.id, date, todayIso()).forEach((l) => cancelReminder(l));

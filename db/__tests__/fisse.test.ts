@@ -130,3 +130,48 @@ describe('sposto indietro la data di una fissa: parte da lì', () => {
     expect(pages()).toEqual(before);
   });
 });
+
+describe('fissa cancellata in un mese: cambiando la data altrove riparte', () => {
+  /** Come il tasto elimina dell'app: via la riga, e la fissa si ferma. */
+  const remove = (ym: string) => {
+    db.deleteLine(rowOf(ym).id);
+    db.stopRecurring(ruleId, TODAY);
+    refresh('2027-04');
+  };
+
+  test('cancellata a gennaio, nuova data a dicembre: ricompare a gennaio e nei mesi dopo', () => {
+    write('palestra 29 euro il 10 di ogni mese', { y: 2026, m: 12 });
+    remove('2027-01');
+    expect(pages()).toEqual(['2026-12-10']);
+    startFrom('2026-12', '2026-12-15');
+    expect(pages()).toEqual(['2026-12-15', '2027-01-15', '2027-02-15', '2027-03-15', '2027-04-15']);
+    expect(db.listRecurring().some((r) => r.id === ruleId)).toBe(true);
+  });
+
+  test('stessa data riscelta, o portata a ottobre', () => {
+    write('palestra 29 euro il 10 di ogni mese', { y: 2026, m: 12 });
+    remove('2027-02');
+    startFrom('2026-12', '2026-12-10');
+    expect(pages()).toEqual(tail.slice(1));
+    remove('2027-01');
+    startFrom('2026-12', '2026-10-10');
+    expect(pages()).toEqual(['2026-10-10', ...tail]);
+  });
+
+  test('portata a un mese dopo: riparte da quello', () => {
+    write('palestra 29 euro il 10 di ogni mese', { y: 2026, m: 12 });
+    remove('2027-01');
+    startFrom('2026-12', '2027-02-10');
+    expect(pages()).toEqual(['2027-02-10', '2027-03-10', '2027-04-10']);
+  });
+
+  test('Annulla: resta ferma come prima', () => {
+    write('palestra 29 euro il 10 di ogni mese', { y: 2026, m: 12 });
+    remove('2027-01');
+    const undo = db.snapshotRule(ruleId);
+    startFrom('2026-12', '2026-12-15');
+    undo();
+    refresh('2027-04');
+    expect(pages()).toEqual(['2026-12-10']);
+  });
+});
