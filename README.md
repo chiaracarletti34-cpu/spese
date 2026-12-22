@@ -18,6 +18,19 @@ Scrivi `palestra 35 il 5 ogni mese` e l'app capisce da sola importo, giorno e ri
 |:---:|:---:|:---:|:---:|
 | <img src="docs/screenshot/spese-che-si-ripetono.png" width="200" alt="Menu per scegliere ogni quanto si ripete una spesa"> | <img src="docs/screenshot/saldo-del-conto.png" width="200" alt="Saldo del conto e saldo previsto a fine mese"> | <img src="docs/screenshot/calendario.png" width="200" alt="Calendario di dicembre con le spese"> | <img src="docs/screenshot/bilancio-del-mese.png" width="200" alt="Bilancio di dicembre"> |
 
+**Questo e molto altro.** Nelle schermate non si vedono, ma nell'app ci sono anche:
+
+- **Bilancio dell'anno**: entrate, spese e risparmio, mese per mese, con il saldo del conto previsto al 31 dicembre.
+- **Spese per categoria**: basta un `#spesa` nel testo; nel bilancio dell'anno si vede quanto pesa ogni categoria, in euro e in percentuale.
+- **Vista dell'anno**: tutti i mesi insieme, con i giorni delle fisse e delle previste segnati. Si va da 10 anni prima a 30 dopo.
+- **Fisse che si adattano**: si cambia la data e i mesi dopo la seguono, si salta un solo mese, oppure si ferma tutto. Mai doppioni.
+- **Ripetizioni su misura**: ogni giorno, ogni 2 settimane, ogni 3 mesi, ogni anno o quanto si vuole.
+- **Stime e intervalli**: con `~50` o `30-40` anche i totali diventano una stima, segnata con ≈.
+- **Spese escluse dai conti**: ogni voce si può togliere dal saldo senza cancellarla.
+- **Più righe insieme**: si selezionano per spostarle, copiarle o eliminarle.
+- **Annulla** dopo ogni eliminazione.
+- **Tema chiaro e scuro**, come quello del telefono.
+
 ## Come si scrive
 
 | Scrivo | L'app capisce |
