@@ -435,3 +435,25 @@ describe('più numeri: vince quello con euro o € (gli altri restano nel nome)'
     expect(p('pizza 2 persone 12').amountCents).toBe(1200);
   });
 });
+
+describe('entrata stimata con il "+"', () => {
+  test.each(['+30-50 nonna', 'nonna +30-50', '+30 - 50 nonna', '+30-50€ nonna', '+30-50 euro nonna', '+50-30 nonna'])('%s', (t) => {
+    // conta la più bassa: meglio aspettarsi di meno
+    expect(parseLine(t, new Date(2026, 11, 10))).toMatchObject({
+      kind: 'income', amountCents: -3000, rangeCents: [3000, 5000], isEstimate: true, description: 'nonna',
+    });
+  });
+
+  test('con data e categoria', () => {
+    expect(parseLine('+30-50 nonna il 24 #regali', new Date(2026, 11, 10))).toMatchObject({
+      kind: 'income', amountCents: -3000, date: '2026-12-24', tag: 'regali', description: 'nonna',
+    });
+  });
+
+  test('il resto non cambia', () => {
+    const p = (t: string) => parseLine(t, new Date(2026, 11, 10));
+    expect(p('+40 nonna')).toMatchObject({ kind: 'income', amountCents: -4000, rangeCents: null });
+    expect(p('libri 30-50')).toMatchObject({ kind: 'expense', amountCents: 5000, rangeCents: [3000, 5000] });
+    expect(p('mi devono dare 30-50')).toMatchObject({ kind: 'income', amountCents: -3000 });
+  });
+});

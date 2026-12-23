@@ -303,6 +303,14 @@ interface AmountMatch {
 function amountAt(tokens: string[], i: number): AmountMatch | null {
   const t = tokens[i];
 
+  // "+30-50", "+30 - 50": entrata stimata, come "+40" ma con due cifre
+  if (/^\+[~≈]?\d/.test(t)) {
+    const plain = [...tokens];
+    plain[i] = t.slice(1);
+    const m = amountAt(plain, i);
+    if (m?.range) return { ...m, sign: '+' };
+  }
+
   // "tra 10 e 20", "da 10 a 20"
   const low = t.toLowerCase();
   if ((low === 'tra' || low === 'fra' || low === 'da') && i + 3 < tokens.length) {
