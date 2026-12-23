@@ -16,6 +16,7 @@ import { searchLines } from '../lib/search';
 import { monthStatement, yearStatement, type StatementLine } from '../lib/statement';
 import type { Backup } from '../db/backup';
 import { BackupView } from './BackupView';
+import { GuideView } from './GuideView';
 import { SearchResults } from './SearchResults';
 import { TrashView } from './TrashView';
 import { YearSummary } from './YearSummary';
@@ -49,6 +50,7 @@ export function CalendarSheet({ visible, selected, current, summaries, rules, pl
   const [yearView, setYearView] = useState<number | null>(null);
   const [trash, setTrash] = useState<TrashItem[] | null>(null); // null = non sto guardando gli eliminati
   const [backup, setBackup] = useState(false); // sto guardando "Copia dei dati"
+  const [guide, setGuide] = useState(false); // sto leggendo "Come funziona"
   const [query, setQuery] = useState('');
   const [focusYear, setFocusYear] = useState(selected.y);
   const viewYear = dayView?.y ?? selected.y;
@@ -64,6 +66,7 @@ export function CalendarSheet({ visible, selected, current, summaries, rules, pl
       setQuery('');
       setTrash(null);
       setBackup(false);
+      setGuide(false);
     }
   }, [visible, selected]);
 
@@ -242,6 +245,7 @@ export function CalendarSheet({ visible, selected, current, summaries, rules, pl
               setQuery('');
               setTrash(null);
               setBackup(false);
+              setGuide(false);
               setYearView(null);
               setBalanceView(null);
               setDayView(current);
@@ -255,7 +259,7 @@ export function CalendarSheet({ visible, selected, current, summaries, rules, pl
             <Text style={[styles.barBtn, styles.bold, { color: theme.orange }]}>Fine</Text>
           </Pressable>
         </View>
-        {trash === null && !backup && balanceView === null && yearView === null && (
+        {trash === null && !backup && !guide && balanceView === null && yearView === null && (
           <TextInput
             style={[styles.search, { backgroundColor: theme.card, color: theme.text }]}
             value={query}
@@ -267,7 +271,9 @@ export function CalendarSheet({ visible, selected, current, summaries, rules, pl
             returnKeyType="search"
           />
         )}
-        {backup ? (
+        {guide ? (
+          <GuideView theme={theme} onBack={() => setGuide(false)} />
+        ) : backup ? (
           <BackupView theme={theme} onBack={() => setBackup(false)} onReplace={onReplace} />
         ) : trash !== null ? (
           <TrashView items={trash} theme={theme} onBack={() => setTrash(null)} onRestore={onRestore} />
@@ -276,13 +282,16 @@ export function CalendarSheet({ visible, selected, current, summaries, rules, pl
         ) : (
           <View style={styles.flex} {...swipe}>{body}</View>
         )}
-        {trash === null && !backup && !searching && balanceView === null && yearView === null && (
+        {trash === null && !backup && !guide && !searching && balanceView === null && yearView === null && (
           <View style={styles.links}>
             <Pressable onPress={() => setTrash(listTrash())} hitSlop={4} style={styles.trash}>
               <Text style={[styles.trashText, { color: theme.secondary }]}>Eliminati di recente</Text>
             </Pressable>
             <Pressable onPress={() => setBackup(true)} hitSlop={4} style={styles.trash}>
               <Text style={[styles.trashText, { color: theme.secondary }]}>Copia dei dati</Text>
+            </Pressable>
+            <Pressable onPress={() => setGuide(true)} hitSlop={4} style={styles.trash}>
+              <Text style={[styles.trashText, { color: theme.secondary }]}>Come funziona</Text>
             </Pressable>
           </View>
         )}
@@ -300,7 +309,7 @@ const styles = StyleSheet.create({
   bar: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: 16, paddingVertical: 12 },
   search: { height: 38, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 0, marginHorizontal: 16, marginBottom: 8, fontSize: 17 },
   links: { paddingVertical: 6 },
-  trash: { alignSelf: 'center', paddingVertical: 8 },
+  trash: { alignSelf: 'center', paddingVertical: 7 },
   trashText: { fontSize: 15 },
   todayBtn: { borderRadius: 14, paddingHorizontal: 12, paddingVertical: 5 },
   barBtn: { fontSize: 16 },
