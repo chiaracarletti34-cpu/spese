@@ -7,6 +7,7 @@ import type { Theme } from '../lib/theme';
 import { useSwipeMonth } from '../lib/useSwipeMonth';
 import type { DetailKind } from './DetailSheet';
 import { Bell } from './LineRow';
+import { UndoArrow } from './UndoArrow';
 
 export type MonthPosition = 'past' | 'current' | 'future';
 
@@ -24,9 +25,7 @@ interface Props {
   onTitlePress: () => void;
   onDetail: (kind: DetailKind) => void;
   onAccountPress: () => void;
-  /** "Seleziona": entra nella selezione di più righe. */
-  onSelect: () => void;
-  /** Frecce annulla e ripeti: si vedono solo se c'è qualcosa da annullare o ripetere. */
+  /** Frecce annulla e ripeti; senza funzione = niente da fare, grigie. */
   onUndo?: () => void;
   onRedo?: () => void;
   /** Campanella: pagina Notifiche. */
@@ -56,25 +55,19 @@ export function MonthHeader(p: Props) {
         <Pressable onPress={p.onNext} hitSlop={16}>
           <Text style={[styles.arrow, { color: theme.faint }]}>›</Text>
         </Pressable>
-        {/* le frecce restano attaccate al mese: lo spazio libero va tra la › e "Seleziona" */}
+        {/* le frecce restano attaccate al mese: lo spazio libero va tra la › e le frecce di annulla e ripeti */}
         <View style={styles.spacer} />
         {p.onBell && (
           <Pressable onPress={p.onBell} hitSlop={10} style={styles.bellBtn}>
             <Bell color={theme.orange} />
           </Pressable>
         )}
-        {p.onUndo && (
-          <Pressable onPress={p.onUndo} hitSlop={8} accessibilityLabel="Annulla l'ultima modifica">
-            <Text style={[styles.undo, { color: theme.secondary }]}>↶</Text>
-          </Pressable>
-        )}
-        {p.onRedo && (
-          <Pressable onPress={p.onRedo} hitSlop={8} accessibilityLabel="Ripeti la modifica">
-            <Text style={[styles.undo, { color: theme.secondary }]}>↷</Text>
-          </Pressable>
-        )}
-        <Pressable onPress={p.onSelect} hitSlop={10}>
-          <Text style={[styles.select, { color: theme.orange }]}>Seleziona</Text>
+        {/* Come in Note: sempre lì, grigie se non c'è niente da annullare o ripetere */}
+        <Pressable onPress={p.onUndo} disabled={!p.onUndo} hitSlop={8} style={styles.undo} accessibilityLabel="Annulla l'ultima modifica">
+          <UndoArrow color={p.onUndo ? theme.orange : theme.separator} />
+        </Pressable>
+        <Pressable onPress={p.onRedo} disabled={!p.onRedo} hitSlop={8} style={styles.undo} accessibilityLabel="Ripeti la modifica">
+          <UndoArrow color={p.onRedo ? theme.orange : theme.separator} redo />
         </Pressable>
       </View>
       {/* Speso (già fatte, comprese le fisse già passate) · Previste · Fisse (tutte quelle del mese) · Saldo totale a fine mese.
@@ -115,8 +108,7 @@ const styles = StyleSheet.create({
   title: { fontSize: 26, fontWeight: '700', letterSpacing: 0.3 },
   arrow: { fontSize: 24, paddingHorizontal: 6, marginTop: 2 },
   bellBtn: { paddingHorizontal: 8, paddingVertical: 4, marginRight: 14, transform: [{ scale: 1.25 }] },
-  undo: { fontSize: 22, paddingHorizontal: 6 },
-  select: { fontSize: 14, fontWeight: '500', marginLeft: 4 },
+  undo: { marginLeft: 16 },
   stats: { flexDirection: 'row', marginTop: 8, gap: 10 },
   stats2: { marginTop: 8 },
   statValue2: { fontSize: 15, fontWeight: '600', fontVariant: ['tabular-nums'], marginTop: 1 },

@@ -2,15 +2,17 @@
 // Da ogni anno: "Bilancio di fine anno".
 import { useEffect, useMemo, useState } from 'react';
 import { useSwipeMonth } from '../lib/useSwipeMonth';
-import { FlatList, Modal, Pressable, StyleSheet, Text, View } from 'react-native';
+import { FlatList, Modal, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { fixedForCalendar, hasBalance, listMonth, listMovements, projectedFixed, type CalendarItem, type MonthSummary, type RecurringRule } from '../db';
+import { allLines, fixedForCalendar, hasBalance, listMonth, listMovements, projectedFixed, type CalendarItem, type Line, type MonthSummary, type RecurringRule } from '../db';
 import { balanceAt } from '../lib/balance';
 import { calendarYears, monthEnd, shiftMonth, todayIso } from '../lib/dates';
 import { monthBalance, type BalanceLine } from '../lib/monthBalance';
 import { MonthBalanceView, type AccountView } from './MonthBalanceView';
 import type { MonthRef } from '../lib/parser';
 import type { Theme } from '../lib/theme';
+import { searchLines } from '../lib/search';
+import { SearchResults } from './SearchResults';
 import { YearSummary } from './YearSummary';
 import { MonthDays, type DayItem } from './MonthDays';
 import { YEAR_BLOCK_HEIGHT, YearGrid } from './YearGrid';
@@ -26,14 +28,17 @@ interface Props {
   planned: CalendarItem[];
   theme: Theme;
   onPick: (m: MonthRef) => void;
+  /** Riga trovata con la ricerca. */
+  onPickLine: (l: Line) => void;
   onClose: () => void;
 }
 
 const ymOf = (m: MonthRef) => `${m.y}-${String(m.m).padStart(2, '0')}`;
 
-export function CalendarSheet({ visible, selected, current, summaries, rules, planned, theme, onPick, onClose }: Props) {
+export function CalendarSheet({ visible, selected, current, summaries, rules, planned, theme, onPick, onPickLine, onClose }: Props) {
   const [dayView, setDayView] = useState<MonthRef | null>(null);
   const [yearView, setYearView] = useState<number | null>(null);
+  const [query, setQuery] = useState('');
   const [focusYear, setFocusYear] = useState(selected.y);
   const viewYear = dayView?.y ?? selected.y;
   const years = useMemo(
@@ -45,8 +50,14 @@ export function CalendarSheet({ visible, selected, current, summaries, rules, pl
       // Come su Apple: si apre sul mese che sto guardando, giorno per giorno; "‹ anno" porta alla vista anno.
       setDayView(selected);
       setYearView(null);
+      setQuery('');
     }
   }, [visible, selected]);
+
+  // Cerca: finché c'è del testo, i risultati prendono il posto del calendario
+  const notes = useMemo(() => (visible ? allLines() : []), [visible]);
+  const searching = query.trim() !== '';
+  const results = useMemo(() => searchLines(notes, query), [notes, query]);
 
   const today = { ...current, d: new Date().getDate() };
 
@@ -201,6 +212,7 @@ export function CalendarSheet({ visible, selected, current, summaries, rules, pl
         <View style={styles.bar}>
           <Pressable
             onPress={() => {
+              setQuery('');
               setYearView(null);
               setBalanceView(null);
               setDayView(current);
@@ -214,7 +226,23 @@ export function CalendarSheet({ visible, selected, current, summaries, rules, pl
             <Text style={[styles.barBtn, styles.bold, { color: theme.orange }]}>Fine</Text>
           </Pressable>
         </View>
-        <View style={styles.flex} {...swipe}>{body}</View>
+        {balanceView === null && yearView === null && (
+          <TextInput
+            style={[styles.search, { backgroundColor: theme.card, color: theme.text }]}
+            value={query}
+            onChangeText={setQuery}
+            placeholder="Cerca in tutti i mesi"
+            placeholderTextColor={theme.secondary}
+            clearButtonMode="always"
+            autoCorrect={false}
+            returnKeyType="search"
+          />
+        )}
+        {searching ? (
+          <View style={styles.flex}><SearchResults results={results} theme={theme} onPick={onPickLine} /></View>
+        ) : (
+          <View style={styles.flex} {...swipe}>{body}</View>
+        )}
       </SafeAreaView>
     </Modal>
   );
@@ -227,6 +255,7 @@ const styles = StyleSheet.create({
   flex: { flex: 1 },
   screen: { flex: 1 },
   bar: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: 16, paddingVertical: 12 },
+  search: { height: 38, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 0, marginHorizontal: 16, marginBottom: 8, fontSize: 17 },
   todayBtn: { borderRadius: 14, paddingHorizontal: 12, paddingVertical: 5 },
   barBtn: { fontSize: 16 },
   bold: { fontWeight: '600' },

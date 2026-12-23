@@ -451,11 +451,11 @@ export default function NoteScreen() {
   }), []);
 
   // ---------- Selezione di più righe ----------
-  // null = non sto selezionando; altrimenti gli id selezionati (si entra con "Seleziona" o tenendo premuta una riga)
+  // null = non sto selezionando; altrimenti gli id selezionati (si entra tenendo premuta una riga o un titolo)
   const [selection, setSelection] = useState<ReadonlySet<number> | null>(null);
   const selectedLines = useMemo(() => (selection ? lines.filter((l) => selection.has(l.id)) : []), [selection, lines]);
 
-  // ---- Selezione trascinando (dopo "Seleziona"): pressione lunga su una riga e, senza staccare il dito, su o giù. ----
+  // ---- Selezione trascinando (quando sto già selezionando): pressione lunga su una riga e, senza staccare il dito, su o giù. ----
   const rowRefs = useRef(new Map<number, ComponentRef<typeof View>>());
   const listWrap = useRef<ComponentRef<typeof View>>(null);
   const scrollY = useRef(0);
@@ -933,19 +933,19 @@ export default function NoteScreen() {
       const next = new Set(prev ?? []);
       if (next.has(id)) next.delete(id);
       else next.add(id);
-      return next;
+      return next.size ? next : null; // tolta l'ultima, ho finito di selezionare
     });
 
   /** Righe che si vedono sotto il titolo (le fisse stanno in alto, non contano). */
   const groupIds = (tag: string) => lines.filter((l) => l.tag === tag && l.recurringId === null).map((l) => l.id);
-  /** In "Seleziona", tocco sul titolo: prende tutta la categoria, o la lascia se era già tutta scelta. */
+  /** Mentre seleziono, tocco sul titolo: prende tutta la categoria, o la lascia se era già tutta scelta. */
   const toggleGroup = (tag: string) =>
     setSelection((prev) => {
       const ids = groupIds(tag);
       const next = new Set(prev ?? []);
       const all = ids.every((id) => next.has(id));
       ids.forEach((id) => (all ? next.delete(id) : next.add(id)));
-      return next;
+      return next.size ? next : null;
     });
 
   /** Elimina tutte le selezionate (le fisse solo da questo mese). Annulla rimette tutto. */
@@ -1607,11 +1607,6 @@ export default function NoteScreen() {
             hasFixed={rules.length > 0}
             onUndo={canStep.undo ? () => stepBy('past') : undefined}
             onRedo={canStep.redo ? () => stepBy('future') : undefined}
-            onSelect={() => {
-              setEditingId(null);
-              Keyboard.dismiss();
-              setSelection(new Set());
-            }}
             onAccountPress={() => {
               setEditingId(null);
               setAccountOpen(true);
@@ -1745,7 +1740,7 @@ export default function NoteScreen() {
                 noDate={item.recurringId !== null && noDayRules.has(item.recurringId)}
                 selecting={selection !== null}
                 selected={selection?.has(item.id) ?? false}
-                // In "Seleziona": da una riga già scelta le sposto tutte, da un'altra continuo a selezionare
+                // Mentre seleziono: da una riga già scelta le sposto tutte, da un'altra continuo a selezionare
                 onLongPress={(y) => (selection !== null && !selection.has(item.id) ? startDrag(item.id) : startLift(item, y))}
                 onToggleSelect={() => toggleSelect(item.id)}
                 onToggleExcluded={() => {}}
@@ -1814,33 +1809,30 @@ export default function NoteScreen() {
         {selection !== null && (
           <View style={[styles.toastWrap, { bottom: keyboardHeight ? keyboardHeight + BAR_H : insets.bottom }]}>
             <View style={[styles.selBar, { backgroundColor: theme.toastBg }]}>
-              <Text style={[styles.selCount, { color: theme.toastText }]}>
-                {selection.size === 0 ? 'Tocca le righe' : selection.size === 1 ? '1 selezionata' : `${selection.size} selezionate`}
-              </Text>
+              <View style={styles.selHead}>
+                <Text style={[styles.selCount, { color: theme.toastText }]}>
+                  {selection.size === 1 ? '1 selezionata' : `${selection.size} selezionate`}
+                </Text>
+                <Pressable onPress={sortByDate} hitSlop={8}>
+                  <Text style={[styles.selCount, { color: theme.toastText }]}>Ordina tutto per data</Text>
+                </Pressable>
+              </View>
               <View style={styles.selActions}>
                 <Pressable
-                  onPress={() => setSelection(selection.size === lines.length ? new Set() : new Set(lines.map((l) => l.id)))}
+                  onPress={() => setSelection(selection.size === lines.length ? null : new Set(lines.map((l) => l.id)))}
                   hitSlop={8}
                 >
-                  <Text style={[styles.selAction, { color: theme.toastText }]}>{selection.size === lines.length && lines.length ? 'Nessuna' : 'Tutte'}</Text>
+                  <Text style={[styles.selAction, { color: theme.toastText }]}>{selection.size === lines.length ? 'Nessuna' : 'Tutte'}</Text>
                 </Pressable>
-                {selection.size === 0 ? (
-                  <Pressable onPress={sortByDate} hitSlop={8}>
-                    <Text style={[styles.selAction, { color: theme.toastText }]}>Ordina per data</Text>
-                  </Pressable>
-                ) : (
-                  <>
-                    <Pressable onPress={copySelected} hitSlop={8}>
-                      <Text style={[styles.selAction, { color: theme.toastText }]}>Copia</Text>
-                    </Pressable>
-                    <Pressable onPress={toggleSelectedForecast} hitSlop={8}>
-                      <Text style={[styles.selAction, { color: theme.toastText }]}>Non contare</Text>
-                    </Pressable>
-                    <Pressable onPress={deleteSelected} hitSlop={8}>
-                      <Text style={[styles.selAction, { color: theme.danger }]}>Elimina</Text>
-                    </Pressable>
-                  </>
-                )}
+                <Pressable onPress={copySelected} hitSlop={8}>
+                  <Text style={[styles.selAction, { color: theme.toastText }]}>Copia</Text>
+                </Pressable>
+                <Pressable onPress={toggleSelectedForecast} hitSlop={8}>
+                  <Text style={[styles.selAction, { color: theme.toastText }]}>Non contare</Text>
+                </Pressable>
+                <Pressable onPress={deleteSelected} hitSlop={8}>
+                  <Text style={[styles.selAction, { color: theme.danger }]}>Elimina</Text>
+                </Pressable>
                 <Pressable onPress={() => setSelection(null)} hitSlop={8}>
                   <Text style={[styles.selAction, styles.selDone, { color: theme.orange }]}>Fine</Text>
                 </Pressable>
@@ -2029,6 +2021,12 @@ export default function NoteScreen() {
           setMonth(m);
           setCalendarOpen(false);
         }}
+        onPickLine={(l) => {
+          // Risultato della ricerca: vado al suo mese e la riga si accende
+          setMonth(monthOf(l.date));
+          setHighlightId(l.id);
+          setCalendarOpen(false);
+        }}
         onClose={() => setCalendarOpen(false)}
       />
       {Platform.OS === 'ios' && (
@@ -2068,6 +2066,7 @@ const styles = StyleSheet.create({
   input: { fontSize: 17, paddingHorizontal: 20, paddingVertical: 10, minHeight: 44 },
   tapArea: { height: 400 },
   selBar: { marginHorizontal: 12, marginBottom: 8, borderRadius: 14, paddingHorizontal: 14, paddingVertical: 10 },
+  selHead: { flexDirection: 'row', justifyContent: 'space-between' },
   selCount: { fontSize: 14, fontWeight: '600', marginBottom: 8 },
   selActions: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   selAction: { fontSize: 15, fontWeight: '600' },

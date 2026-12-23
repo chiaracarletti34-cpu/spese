@@ -33,7 +33,7 @@ interface Props {
   /** Selezione di più righe: attiva (tocco = seleziona) e se questa riga è selezionata. */
   selecting?: boolean;
   selected?: boolean;
-  /** Pressione lunga: sollevo la riga per trascinarla (o, in "Seleziona", seleziono trascinando). */
+  /** Pressione lunga: sollevo la riga per trascinarla (o, se sto selezionando, ne prendo altre). */
   onLongPress?: (pageY: number) => void;
   onToggleSelect?: () => void;
   onToggleExcluded: () => void;

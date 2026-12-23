@@ -405,41 +405,43 @@ describe('scrivere come in Note', () => {
   });
 });
 
+const H = 50;
+const ym = (m: typeof DIC) => `${m.y}-${String(m.m).padStart(2, '0')}`;
+/** Righe e titoli come si vedono, uno sotto l'altro. */
+const shown = (m: typeof DIC) => groupLines(db.listMonth(m), new Set(), {}, db.getTagTitles(ym(m))).filter((i) => i.type !== 'fixedHeader');
+const wrap = () => root.container.queryAll((i: any) => typeof i.props?.onTouchCancel === 'function')[0] as any;
+
+/** Nei test non c'è un vero schermo: do io le misure, ogni riga alta 50. */
+const layout = (m: typeof DIC) => {
+  const its = shown(m);
+  for (const v of root.container.queryAll((i: any) => i.type === 'View') as any[]) {
+    const inst = v.unstable_fiber?.return?.stateNode;
+    if (!inst || !('measureInWindow' in inst)) continue;
+    const kid: any = [inst.props.children].flat().find((c: any) => c?.props?.line || c?.props?.tag);
+    const at = its.findIndex((i) => (i.type === 'line' ? i.line.id === kid?.props.line?.id : i.type === 'header' && !!kid && !kid.props.line && i.tag === kid.props.tag));
+    inst.measureInWindow = (cb: any) => (at < 0 ? cb(0, 100, 400, 2000) : cb(0, 100 + at * H, 400, H));
+  }
+  return (name: string) => 100 + H / 2 + H * its.findIndex((i) =>
+    (i.type === 'header' ? [tagLabel(i.tag), tagLabel(i.tag).toUpperCase()].includes(name) : i.type === 'line' && (i.line.description === name)));
+};
+
+/** Tiene premuta la riga "name" e la lascia subito sotto "under" (null = in cima). */
+const dragTo = async (name: string, under: string | null, m = DIC) => {
+  const mid = layout(m);
+  const y = mid(name.replace('✓', ''));
+  const hit = (root.container.queryAll((i: any) => typeof i.props?.onClick === 'function' && texts(i).startsWith(name)) as any[])[0];
+  await act(async () => {
+    hit.props.onResponderGrant({ persist() {}, nativeEvent: { pageX: 50, pageY: y }, currentTarget: null });
+    jest.advanceTimersByTime(600);
+  });
+  await run(() => {});
+  await run(() => wrap().props.onResponderMove({ nativeEvent: { pageY: under === null ? 101 : mid(under) + 5 } }));
+  await run(() => wrap().props.onResponderRelease({ nativeEvent: {} }));
+};
+/** Tiene premuto e lascia: seleziona. */
+const hold = (name: string, m = DIC) => dragTo(name, name.replace('✓', ''), m);
+
 describe('trascinare una riga', () => {
-  const H = 50;
-  const ym = (m: typeof DIC) => `${m.y}-${String(m.m).padStart(2, '0')}`;
-  /** Righe e titoli come si vedono, uno sotto l'altro. */
-  const shown = (m: typeof DIC) => groupLines(db.listMonth(m), new Set(), {}, db.getTagTitles(ym(m))).filter((i) => i.type !== 'fixedHeader');
-  const wrap = () => root.container.queryAll((i: any) => typeof i.props?.onTouchCancel === 'function')[0] as any;
-
-  /** Nei test non c'è un vero schermo: do io le misure, ogni riga alta 50. */
-  const layout = (m: typeof DIC) => {
-    const its = shown(m);
-    for (const v of root.container.queryAll((i: any) => i.type === 'View') as any[]) {
-      const inst = v.unstable_fiber?.return?.stateNode;
-      if (!inst || !('measureInWindow' in inst)) continue;
-      const kid: any = [inst.props.children].flat().find((c: any) => c?.props?.line || c?.props?.tag);
-      const at = its.findIndex((i) => (i.type === 'line' ? i.line.id === kid?.props.line?.id : i.type === 'header' && !!kid && !kid.props.line && i.tag === kid.props.tag));
-      inst.measureInWindow = (cb: any) => (at < 0 ? cb(0, 100, 400, 2000) : cb(0, 100 + at * H, 400, H));
-    }
-    return (name: string) => 100 + H / 2 + H * its.findIndex((i) =>
-      (i.type === 'header' ? [tagLabel(i.tag), tagLabel(i.tag).toUpperCase()].includes(name) : i.type === 'line' && (i.line.description === name)));
-  };
-
-  /** Tiene premuta la riga "name" e la lascia subito sotto "under" (null = in cima). */
-  const dragTo = async (name: string, under: string | null, m = DIC) => {
-    const mid = layout(m);
-    const y = mid(name.replace('✓', ''));
-    const hit = (root.container.queryAll((i: any) => typeof i.props?.onClick === 'function' && texts(i).startsWith(name)) as any[])[0];
-    await act(async () => {
-      hit.props.onResponderGrant({ persist() {}, nativeEvent: { pageX: 50, pageY: y }, currentTarget: null });
-      jest.advanceTimersByTime(600);
-    });
-    await run(() => {});
-    await run(() => wrap().props.onResponderMove({ nativeEvent: { pageY: under === null ? 101 : mid(under) + 5 } }));
-    await run(() => wrap().props.onResponderRelease({ nativeEvent: {} }));
-  };
-
   test('cambia l\'ordine, in su e in giù', async () => {
     await enter('pizza 12', 'cinema 9', 'treno 20');
     await dragTo('pizza', 'cinema');
@@ -489,8 +491,7 @@ describe('trascinare una riga', () => {
     await tap('›');
     await dragTo('hotel', null, { y: 2027, m: 1 });
     expect(db.listMonth({ y: 2027, m: 1 }).map((l) => l.description)).toEqual(['hotel', 'viaggio']);
-    await tap('Seleziona');
-    await tap('hotel');
+    await hold('hotel', { y: 2027, m: 1 });
     expect(texts(root.container)).toContain('1 selezionata');
     expect(texts(root.container)).not.toMatch(/[↑↓]/);
   });
@@ -498,8 +499,7 @@ describe('trascinare una riga', () => {
   test('più voci selezionate si spostano insieme, e Annulla le rimette', async () => {
     await enter('pizza 12', 'cinema 9', 'treno 20', '#regali 28-12', 'libro 12', 'sciarpa 40');
     const before = db.listMonth(DIC);
-    await tap('Seleziona');
-    await tap('pizza');
+    await hold('pizza');
     await tap('treno');
     await dragTo('✓treno', 'libro');
     expect(note()).toEqual(['cinema', 'REGALI 28', 'libro (28)', 'pizza (28)', 'treno (28)', 'sciarpa (28)']);
@@ -510,22 +510,23 @@ describe('trascinare una riga', () => {
 
   test('tocco sul titolo: tutta la categoria, e la porto in un\'altra', async () => {
     await enter('pizza 12', '#regali', 'libro 12', 'sciarpa 40', '', '#casa', 'sedia 30');
-    await tap('Seleziona');
+    await hold('pizza');
     await tap('Regali');
-    expect(texts(root.container)).toContain('2 selezionate');
-    await tap('✓Regali');
-    expect(texts(root.container)).toContain('Tocca le righe');
-    await tap('Regali');
+    expect(texts(root.container)).toContain('3 selezionate');
+    await tap('✓pizza');
+    await tap('✓Regali'); // tolta l'ultima, la selezione si chiude
+    expect(texts(root.container)).not.toContain('selezionat');
+    await hold('Regali');
     await dragTo('✓libro', 'sedia');
     expect(db.listMonth(DIC).filter((l) => l.tag === 'casa').map((l) => l.description)).toEqual(['sedia', 'libro', 'sciarpa']);
   });
 
-  test('in Seleziona, da una riga non scelta continuo a selezionare', async () => {
+  test('mentre seleziono, da una riga non scelta continuo a selezionare', async () => {
     await enter('pizza 12', 'cinema 9', 'treno 20');
-    await tap('Seleziona');
+    await hold('treno');
     await dragTo('pizza', 'cinema');
     expect(note()).toEqual(['pizza', 'cinema', 'treno']);
-    expect(texts(root.container)).toContain('2 selezionate');
+    expect(texts(root.container)).toContain('3 selezionate');
   });
 
   describe('una categoria intera, dal titolo', () => {
@@ -587,6 +588,10 @@ describe('eliminare una categoria, ordine per data, annulla e ripeti', () => {
     return f.memoizedProps;
   };
   const has = (t: string) => texts(root.container).includes(t);
+  const byLabel = (l: string) => root.container.queryAll((i: any) => i.props?.accessibilityLabel === l)[0] as any;
+  const press = (l: string) => run(() => byLabel(l).props.onClick({ stopPropagation() {}, nativeEvent: {} }));
+  /** La freccia si può toccare? */
+  const on = (l: string) => byLabel(l).props.accessibilityState?.disabled !== true && byLabel(l).props['aria-disabled'] !== true;
 
   test('swipe sul titolo: via la categoria e le sue voci, Annulla la rimette', async () => {
     await enter('pizza 12', '#regali 28-12', 'libro 12', 'sciarpa 40', '#casa', 'luce 8', 'gas 30 ogni mese #casa');
@@ -609,53 +614,78 @@ describe('eliminare una categoria, ordine per data, annulla e ripeti', () => {
     await tap('›');
     await tap('‹');
     expect(note()).toEqual(['treno', '', 'pizza', 'REGALI', 'sciarpa', 'libro']);
-    await tap('Seleziona');
-    await tap('Ordina per data');
+    await hold('treno');
+    await tap('Ordina tutto per data');
     expect(note()).toEqual(['pizza', '', 'treno', 'REGALI', 'libro', 'sciarpa']);
     await tap('Annulla');
     expect(note()).toEqual(['treno', '', 'pizza', 'REGALI', 'sciarpa', 'libro']);
   });
 
   test('le frecce tornano indietro e avanti di più passi', async () => {
-    expect([has('↶'), has('↷')]).toEqual([false, false]);
+    expect([on('Annulla l\'ultima modifica'), on('Ripeti la modifica')]).toEqual([false, false]);
     await enter('pizza 12', 'cinema 9', '#regali', 'libro 12');
     await run(() => header('regali').onDelete());
-    await tap('↶');
+    await press('Annulla l\'ultima modifica');
     expect(note()).toEqual(['pizza', 'cinema', 'REGALI', 'libro']);
-    await tap('↶');
-    await tap('↶');
+    await press('Annulla l\'ultima modifica');
+    await press('Annulla l\'ultima modifica');
     expect(note()).toEqual(['pizza', 'cinema']);
-    await tap('↷');
-    await tap('↷');
+    await press('Ripeti la modifica');
+    await press('Ripeti la modifica');
     expect(note()).toEqual(['pizza', 'cinema', 'REGALI', 'libro']);
     // modifica nuova: non c'è più niente da ripetere
     await enter('treno 20 #casa');
-    expect(has('↷')).toBe(false);
+    expect(on('Ripeti la modifica')).toBe(false);
   });
 
   test('Annulla dell\'avviso e frecce vanno d\'accordo; la riga aperta si salva prima', async () => {
     await enter('pizza 12', '#regali', 'libro 12');
     await run(() => header('regali').onDelete());
     await tap('Annulla');
-    await tap('↶'); // toglie libro, non rifà l'eliminazione
+    await press('Annulla l\'ultima modifica'); // toglie libro, non rifà l'eliminazione
     expect(note()).toEqual(['pizza', 'REGALI']);
     await tap('pizza');
     await run(() => row().props.onChangeText('pizza 15'));
-    await tap('↶');
+    await press('Annulla l\'ultima modifica');
     expect(db.listMonth(DIC).find((l) => l.description === 'pizza')!.amountCents).toBe(1200);
   });
 
   test('cambiare mese non è una modifica, e la freccia torna nel mese giusto', async () => {
     await enter('gas 30 ogni mese', 'pizza 12');
     for (const _ of [1, 2, 3]) await tap('›');
-    await tap('↶');
+    await press('Annulla l\'ultima modifica');
     expect(note()).toEqual(['gas']);
     expect(has('Dicembre')).toBe(true);
-    await tap('↶');
+    await press('Annulla l\'ultima modifica');
     expect(note()).toEqual([]);
     expect(db.listMonth({ y: 2027, m: 1 })).toEqual([]);
-    expect(has('↶')).toBe(false);
-    await tap('↷');
+    expect(on('Annulla l\'ultima modifica')).toBe(false);
+    await press('Ripeti la modifica');
     expect(note({ y: 2027, m: 1 })).toEqual(['gas (10)']);
+  });
+});
+
+describe('cerca nel calendario', () => {
+  const field = () => inst().find((i) => i.props.placeholder === 'Cerca in tutti i mesi');
+
+  test('trova in tutti i mesi, per nome, categoria o testo, e il tocco porta alla riga', async () => {
+    await enter('pizza 12', 'caffè 2', 'pizza al taglio 5 il 10/1/2027', 'libro 12 #regali', 'chiedere la taglia');
+    await tap('Dicembre');
+    const see = () => texts(root.container);
+    await run(() => field().props.onChangeText('PIZZA'));
+    expect(see()).toMatch(/Gennaio 2027pizza al taglio.*Dicembre 2026pizza/);
+    await run(() => field().props.onChangeText('caffe'));
+    expect(see()).toContain('Dicembre 2026caffè');
+    await run(() => field().props.onChangeText('regali'));
+    expect(see()).toMatch(/Dicembre 2026chiedere la taglia.*libro/);
+    await run(() => field().props.onChangeText('taglia'));
+    expect(see()).toContain('Dicembre 2026chiedere la taglia');
+    await run(() => field().props.onChangeText('zzz'));
+    expect(see()).toContain('Nessun risultato');
+    await run(() => field().props.onChangeText('pizza taglio'));
+    await tap('pizza al taglio');
+    expect(field()).toBeUndefined();
+    expect(see()).toContain('Gennaio');
+    expect(see()).toContain('pizza al taglio');
   });
 });

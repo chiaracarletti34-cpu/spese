@@ -222,6 +222,11 @@ export function listMonth(month: MonthRef): Line[] {
     .map(toLine);
 }
 
+/** Tutte le righe scritte, di ogni mese, dalla più recente (per cercare). */
+export function allLines(): Line[] {
+  return db.getAllSync<Row>("SELECT * FROM lines WHERE kind <> 'balance' AND raw <> '' ORDER BY date DESC, id DESC").map(toLine);
+}
+
 export function getLine(id: number): Line | null {
   const r = db.getFirstSync<Row>('SELECT * FROM lines WHERE id = ?', id);
   return r ? toLine(r) : null;

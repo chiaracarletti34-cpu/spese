@@ -20,7 +20,7 @@ interface Props {
   onOpenDate: () => void;
   /** Swipe a sinistra: via il titolo e tutte le voci sotto. */
   onDelete?: () => void;
-  /** "Seleziona" attivo: tocco = scelgo (o lascio) tutta la categoria. */
+  /** Sto selezionando: tocco = scelgo (o lascio) tutta la categoria. */
   selecting?: boolean;
   selected?: boolean;
   onToggleSelect?: () => void;
