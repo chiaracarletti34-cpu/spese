@@ -8,7 +8,7 @@ import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import { StatusBar } from 'expo-status-bar';
 import * as Clipboard from 'expo-clipboard';
 import {
-  createRecurring, plannedForCalendar, setPositions, removeRecurrence, setDate, plannedFromIds, type CalendarItem, settleFixed, deleteBalances, deleteLine, getClosedTags, setTagClosed, moveLines, snapshot, restoreSnapshot, ensureRecurring, listRecurring, stopRecurring, updateRecurring,
+  createRecurring, plannedForCalendar, setPositions, removeRecurrence, setDate, plannedFromIds, type CalendarItem, settleFixed, deleteBalances, deleteLine, trashLine, restoreFromTrash, getClosedTags, setTagClosed, moveLines, snapshot, restoreSnapshot, ensureRecurring, listRecurring, stopRecurring, updateRecurring,
   type RecurringRule, getSetting, setSetting, getLine, getRuleReminder, plannedOfRule, upcomingPlanned, setCheckbox, settlePlanned, setLineReminder, setRuleReminder, getTagColors, hasBalance, insertBalance, setInForecast, setTagColor, insertBlank, setCounts, settleEstimates, renameTag, clearPosition, clearTag, applyTagTitle, deleteTagTitle, getTagTitles, tagTitleDate, insertLine, setCreatedAt, listMonth, listMovements, monthSummaries, restoreLine, setExactAmount, setStatus,
   updateLine, type Line, type MonthSummary, setLineStyle, setRuleSchedule, nextDateOfRule, hasDeletedAfter, ruleDay, takeDropped, twinsOf, snapshotRule, startRuleFrom,
 } from '../db';
@@ -981,7 +981,7 @@ export default function NoteScreen() {
     if (!chosen.length) return;
     for (const l of chosen) {
       cancelReminder(l);
-      deleteLine(l.id);
+      trashLine(l.id);
     }
     setSelection(null);
     reload();
@@ -1050,7 +1050,7 @@ export default function NoteScreen() {
     const gone = lines.filter((l) => l.tag === tag && l.recurringId === null);
     gone.forEach((l) => {
       cancelReminder(l);
-      deleteLine(l.id);
+      trashLine(l.id);
     });
     deleteTagTitle(ymOfMonth(month), tag);
     setTagClosed(ymOfMonth(month), tag, false);
@@ -1355,7 +1355,7 @@ export default function NoteScreen() {
 
   const remove = (line: Line) => {
     cancelReminder(line);
-    deleteLine(line.id);
+    trashLine(line.id);
     // Una fissa sparisce solo da questo mese: gli altri restano. Per fermarla del tutto: ↻ → Ferma.
     reload();
     showToast({
@@ -2085,6 +2085,15 @@ export default function NoteScreen() {
         theme={theme}
         onPick={(m) => {
           setMonth(m);
+          setCalendarOpen(false);
+        }}
+        onRestore={({ line }) => {
+          // Eliminati di recente: la voce torna al suo posto e ci vado
+          restoreFromTrash(line.id);
+          sync(line.id);
+          reload();
+          setMonth(monthOf(line.date));
+          setHighlightId(line.id);
           setCalendarOpen(false);
         }}
         onPickLine={(l) => {

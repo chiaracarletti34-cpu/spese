@@ -80,7 +80,7 @@ beforeEach(async () => {
   jest.useFakeTimers({ now: NOW });
   db.initDb();
   (jest.requireMock('expo-sqlite') as any).__db
-    .exec('DELETE FROM lines; DELETE FROM recurring; DELETE FROM recurring_log; DELETE FROM tag_titles; DELETE FROM tag_colors; DELETE FROM settings;');
+    .exec('DELETE FROM lines; DELETE FROM recurring; DELETE FROM recurring_log; DELETE FROM tag_titles; DELETE FROM tag_colors; DELETE FROM settings; DELETE FROM trash;');
   root = createRoot();
   await run(() => root.render(<NoteScreen />));
 });
@@ -811,5 +811,67 @@ describe('categoria chiusa', () => {
     expect(has('pizza')).toBe(false);
     await dragTo('Regali', 'sedia');
     expect(note()).toEqual(['CASA', 'sedia', 'REGALI', 'libro', 'sciarpa', 'pizza']);
+  });
+});
+
+describe('eliminati di recente', () => {
+  const see = () => texts(root.container);
+  const clear = async (label: string) => {
+    await tap(label);
+    await run(() => row().props.onChangeText(''));
+    await run(() => row().props.onKeyPress({ nativeEvent: { key: 'Backspace' } }));
+  };
+
+  test('la voce cancellata si ritrova e torna nel suo mese, com\'era', async () => {
+    await enter('pizza 12', '#regali 28-12', 'libro 12', 'viaggio 100 il 10/1/2027');
+    const libro = db.listMonth(DIC).find((l) => l.description === 'libro')!;
+    db.setCheckbox(libro.id, 1);
+    await clear('pizza');
+    await clear('libro');
+    await tap('›');
+    await clear('viaggio');
+    expect(db.listTrash().map((t) => [t.line.description, t.days])).toEqual([['viaggio', 30], ['libro', 30], ['pizza', 30]]);
+    await tap('Gennaio');
+    await tap('Eliminati di recente');
+    expect(see()).toContain('dicembre 2026 · Regali · 30 giorni');
+    await tap('libro');
+    expect(note()).toEqual(['REGALI 28', 'libro (28)']);
+    expect(db.getLine(libro.id)).toEqual({ ...libro, checkbox: 1 });
+    expect(see()).toContain('Dicembre 2026');
+    expect(db.listTrash().map((t) => t.line.description)).toEqual(['viaggio', 'pizza']);
+  });
+
+  test('con Annulla non resta tra gli eliminati; gli spazi vuoti non ci vanno', async () => {
+    await enter('pizza 12', '', 'cinema 9');
+    await clear('pizza');
+    expect(db.listTrash()).toHaveLength(1);
+    await tap('Annulla');
+    expect(db.listTrash()).toEqual([]);
+    db.trashLine(db.listMonth(DIC).find((l) => l.raw === '')!.id);
+    expect(db.listTrash()).toEqual([]);
+    await tap('Dicembre');
+    await tap('Eliminati di recente');
+    expect(see()).toContain('Nessuna voce eliminata');
+  });
+
+  test('i giorni calano e dopo 30 sparisce', async () => {
+    await enter('pizza 12');
+    await clear('pizza');
+    jest.setSystemTime(new Date(2027, 0, 8, 13));
+    expect(db.listTrash()[0].days).toBe(1);
+    jest.setSystemTime(new Date(2027, 0, 9, 13));
+    expect(db.listTrash()).toEqual([]);
+  });
+
+  test('una fissa torna fissa, o voce normale se la fissa non c\'è più', async () => {
+    await enter('luce 40 ogni mese');
+    const l = db.listMonth(DIC)[0];
+    await clear('luce');
+    db.restoreFromTrash(l.id);
+    expect(db.getLine(l.id)!.recurringId).toBe(l.recurringId);
+    db.trashLine(l.id);
+    (jest.requireMock('expo-sqlite') as any).__db.exec('DELETE FROM recurring');
+    db.restoreFromTrash(l.id);
+    expect(db.getLine(l.id)!.recurringId).toBeNull();
   });
 });

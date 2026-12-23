@@ -58,7 +58,7 @@ interface Row {
 const db = SQLite.openDatabaseSync('spese.db');
 
 // La 15 è stata usata per una prova poi tolta: dalla 14 si passa alla 16.
-const SCHEMA_VERSION = 19;
+const SCHEMA_VERSION = 20;
 
 export function initDb() {
   const v = db.getFirstSync<{ user_version: number }>('PRAGMA user_version')?.user_version ?? 0;
@@ -195,6 +195,10 @@ export function initDb() {
       DELETE FROM recurring_log WHERE recurring_id IN (SELECT id FROM recurring WHERE kind = 'note' AND TRIM(description) = '');
       DELETE FROM recurring WHERE kind = 'note' AND TRIM(description) = '';
     `);
+  }
+  if (v < 20) {
+    // v20: eliminati di recente (la riga intera, com'era, e quando l'ho cancellata)
+    db.execSync('CREATE TABLE IF NOT EXISTS trash (line_id INTEGER PRIMARY KEY, row TEXT NOT NULL, deleted_at TEXT NOT NULL);');
   }
   if (v < SCHEMA_VERSION) db.execSync(`PRAGMA user_version = ${SCHEMA_VERSION};`);
 }
@@ -1124,4 +1128,42 @@ export function restoreSnapshot(state: string): { gone: Line[]; ids: number[] } 
     }
   });
   return { gone: gone.map((l) => toLine(l.row)), ids: back.map((r) => Number(r.id)) };
+}
+
+// ---------- Eliminati di recente: le voci cancellate restano recuperabili per 30 giorni ----------
+
+const TRASH_DAYS = 30;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+export interface TrashItem { line: Line; days: number }
+
+/** Elimina una riga tenendone una copia. Gli spazi vuoti non si conservano. */
+export function trashLine(id: number) {
+  const row = db.getFirstSync<Row & AnyRow>('SELECT * FROM lines WHERE id = ?', id);
+  if (row && row.raw.trim() !== '') {
+    db.runSync('INSERT OR REPLACE INTO trash (line_id, row, deleted_at) VALUES (?, ?, ?)', id, JSON.stringify({ ...row, notification_id: null }), new Date().toISOString());
+  }
+  deleteLine(id);
+}
+
+/** Dalla più recente. Quelle tornate nella nota (con "Annulla" o le frecce) non ci sono; quelle scadute le butto. */
+export function listTrash(): TrashItem[] {
+  const now = Date.now();
+  db.runSync('DELETE FROM trash WHERE deleted_at <= ?', new Date(now - TRASH_DAYS * DAY_MS).toISOString());
+  return db
+    .getAllSync<{ row: string; deleted_at: string }>('SELECT row, deleted_at FROM trash WHERE line_id NOT IN (SELECT id FROM lines) ORDER BY deleted_at DESC, line_id DESC')
+    .map((t) => ({
+      line: toLine(JSON.parse(t.row) as Row),
+      days: Math.min(TRASH_DAYS, Math.ceil((new Date(t.deleted_at).getTime() + TRASH_DAYS * DAY_MS - now) / DAY_MS)),
+    }));
+}
+
+/** Rimette la riga com'era. Se la sua fissa non c'è più, torna come voce normale. */
+export function restoreFromTrash(id: number) {
+  const t = db.getFirstSync<{ row: string }>('SELECT row FROM trash WHERE line_id = ?', id);
+  if (!t || getLine(id)) return;
+  const row = JSON.parse(t.row) as AnyRow;
+  if (row.recurring_id !== null && !db.getFirstSync('SELECT 1 AS x FROM recurring WHERE id = ?', row.recurring_id)) row.recurring_id = null;
+  insertRow('lines', row);
+  db.runSync('DELETE FROM trash WHERE line_id = ?', id);
 }

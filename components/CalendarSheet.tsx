@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useSwipeMonth } from '../lib/useSwipeMonth';
 import { FlatList, Modal, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { allLines, fixedForCalendar, hasBalance, listMonth, listMovements, projectedFixed, type CalendarItem, type Line, type MonthSummary, type RecurringRule } from '../db';
+import { allLines, fixedForCalendar, listTrash, hasBalance, listMonth, listMovements, projectedFixed, type CalendarItem, type Line, type MonthSummary, type RecurringRule, type TrashItem } from '../db';
 import { balanceAt } from '../lib/balance';
 import { calendarYears, monthEnd, shiftMonth, todayIso } from '../lib/dates';
 import { monthBalance, type BalanceLine } from '../lib/monthBalance';
@@ -13,6 +13,7 @@ import type { MonthRef } from '../lib/parser';
 import type { Theme } from '../lib/theme';
 import { searchLines } from '../lib/search';
 import { SearchResults } from './SearchResults';
+import { TrashView } from './TrashView';
 import { YearSummary } from './YearSummary';
 import { MonthDays, type DayItem } from './MonthDays';
 import { YEAR_BLOCK_HEIGHT, YearGrid } from './YearGrid';
@@ -30,14 +31,17 @@ interface Props {
   onPick: (m: MonthRef) => void;
   /** Riga trovata con la ricerca. */
   onPickLine: (l: Line) => void;
+  /** Voce rimessa da "Eliminati di recente". */
+  onRestore: (t: TrashItem) => void;
   onClose: () => void;
 }
 
 const ymOf = (m: MonthRef) => `${m.y}-${String(m.m).padStart(2, '0')}`;
 
-export function CalendarSheet({ visible, selected, current, summaries, rules, planned, theme, onPick, onPickLine, onClose }: Props) {
+export function CalendarSheet({ visible, selected, current, summaries, rules, planned, theme, onPick, onPickLine, onRestore, onClose }: Props) {
   const [dayView, setDayView] = useState<MonthRef | null>(null);
   const [yearView, setYearView] = useState<number | null>(null);
+  const [trash, setTrash] = useState<TrashItem[] | null>(null); // null = non sto guardando gli eliminati
   const [query, setQuery] = useState('');
   const [focusYear, setFocusYear] = useState(selected.y);
   const viewYear = dayView?.y ?? selected.y;
@@ -51,6 +55,7 @@ export function CalendarSheet({ visible, selected, current, summaries, rules, pl
       setDayView(selected);
       setYearView(null);
       setQuery('');
+      setTrash(null);
     }
   }, [visible, selected]);
 
@@ -213,6 +218,7 @@ export function CalendarSheet({ visible, selected, current, summaries, rules, pl
           <Pressable
             onPress={() => {
               setQuery('');
+              setTrash(null);
               setYearView(null);
               setBalanceView(null);
               setDayView(current);
@@ -226,7 +232,7 @@ export function CalendarSheet({ visible, selected, current, summaries, rules, pl
             <Text style={[styles.barBtn, styles.bold, { color: theme.orange }]}>Fine</Text>
           </Pressable>
         </View>
-        {balanceView === null && yearView === null && (
+        {trash === null && balanceView === null && yearView === null && (
           <TextInput
             style={[styles.search, { backgroundColor: theme.card, color: theme.text }]}
             value={query}
@@ -238,10 +244,17 @@ export function CalendarSheet({ visible, selected, current, summaries, rules, pl
             returnKeyType="search"
           />
         )}
-        {searching ? (
+        {trash !== null ? (
+          <TrashView items={trash} theme={theme} onBack={() => setTrash(null)} onRestore={onRestore} />
+        ) : searching ? (
           <View style={styles.flex}><SearchResults results={results} theme={theme} onPick={onPickLine} /></View>
         ) : (
           <View style={styles.flex} {...swipe}>{body}</View>
+        )}
+        {trash === null && !searching && balanceView === null && yearView === null && (
+          <Pressable onPress={() => setTrash(listTrash())} hitSlop={8} style={styles.trash}>
+            <Text style={[styles.trashText, { color: theme.secondary }]}>Eliminati di recente</Text>
+          </Pressable>
         )}
       </SafeAreaView>
     </Modal>
@@ -256,6 +269,8 @@ const styles = StyleSheet.create({
   screen: { flex: 1 },
   bar: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: 16, paddingVertical: 12 },
   search: { height: 38, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 0, marginHorizontal: 16, marginBottom: 8, fontSize: 17 },
+  trash: { alignSelf: 'center', paddingVertical: 12 },
+  trashText: { fontSize: 15 },
   todayBtn: { borderRadius: 14, paddingHorizontal: 12, paddingVertical: 5 },
   barBtn: { fontSize: 16 },
   bold: { fontWeight: '600' },
