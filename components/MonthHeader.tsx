@@ -5,6 +5,7 @@ import type { BalanceValue } from '../lib/balance';
 import type { Totals } from '../lib/totals';
 import type { Theme } from '../lib/theme';
 import { useSwipeMonth } from '../lib/useSwipeMonth';
+import { tourRef } from '../lib/tour';
 import type { DetailKind } from './DetailSheet';
 import { Bell } from './LineRow';
 import { UndoArrow } from './UndoArrow';
@@ -49,7 +50,7 @@ export function MonthHeader(p: Props) {
         <Pressable onPress={p.onPrev} hitSlop={16}>
           <Text style={[styles.arrow, { color: theme.faint }]}>‹</Text>
         </Pressable>
-        <Pressable onPress={p.onTitlePress} style={styles.titlePress} hitSlop={8}>
+        <Pressable ref={tourRef('month')} onPress={p.onTitlePress} style={styles.titlePress} hitSlop={8}>
           <Text style={[styles.title, { color: theme.text }]} numberOfLines={1} adjustsFontSizeToFit>{p.title}</Text>
         </Pressable>
         <Pressable onPress={p.onNext} hitSlop={16}>
@@ -63,7 +64,7 @@ export function MonthHeader(p: Props) {
           </Pressable>
         )}
         {/* Come in Note: sempre lì, grigie se non c'è niente da annullare o ripetere */}
-        <Pressable onPress={p.onUndo} disabled={!p.onUndo} hitSlop={8} style={styles.undo} accessibilityLabel="Annulla l'ultima modifica">
+        <Pressable ref={tourRef('undo')} onPress={p.onUndo} disabled={!p.onUndo} hitSlop={8} style={styles.undo} accessibilityLabel="Annulla l'ultima modifica">
           <UndoArrow color={p.onUndo ? theme.orange : theme.separator} />
         </Pressable>
         <Pressable onPress={p.onRedo} disabled={!p.onRedo} hitSlop={8} style={styles.undo} accessibilityLabel="Ripeti la modifica">
@@ -78,14 +79,14 @@ export function MonthHeader(p: Props) {
           { label: 'Previste', value: t.planned, kind: 'planned' as DetailKind, color: theme.orange, est: t.plannedHasEstimate },
           { label: 'Fisse', value: t.fixed, kind: 'fixed' as DetailKind, color: theme.accent, est: false },
         ].map((st) => (
-          <Pressable key={st.label} onPress={() => p.onDetail(st.kind)} hitSlop={6} style={styles.stat}>
+          <Pressable key={st.label} ref={tourRef(st.kind as 'spent' | 'planned' | 'fixed')} onPress={() => p.onDetail(st.kind)} hitSlop={6} style={styles.stat}>
             <Text style={[styles.statLabel, { color: theme.secondary }]}>{st.label}</Text>
             <Text style={[styles.statValue, { color: st.value ? st.color : theme.faint }]} numberOfLines={1} adjustsFontSizeToFit>
               {pre(st.est, st.value)}{formatEuro(st.value)}
             </Text>
           </Pressable>
         ))}
-        <Pressable onPress={p.onAccountPress} hitSlop={6} style={[styles.stat, styles.right]}>
+        <Pressable ref={tourRef('account')} onPress={p.onAccountPress} hitSlop={6} style={[styles.stat, styles.right]}>
           <Text style={[styles.statLabel, { color: theme.secondary }]}>Saldo totale</Text>
           {p.hasAccount && p.balanceEnd ? (
             <Text style={[styles.statValue, { color: p.balanceEnd.value < 0 ? theme.danger : theme.green }]} numberOfLines={1} adjustsFontSizeToFit>

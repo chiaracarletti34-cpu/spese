@@ -8,7 +8,7 @@ import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import { StatusBar } from 'expo-status-bar';
 import * as Clipboard from 'expo-clipboard';
 import {
-  createRecurring, plannedForCalendar, setPositions, removeRecurrence, setDate, plannedFromIds, type CalendarItem, settleFixed, deleteBalances, deleteLine, trashLine, restoreFromTrash, getClosedTags, setTagClosed, moveLines, snapshot, restoreSnapshot, ensureRecurring, listRecurring, stopRecurring, updateRecurring,
+  createRecurring, plannedForCalendar, setPositions, removeRecurrence, setDate, plannedFromIds, type CalendarItem, settleFixed, deleteBalances, deleteLine, allLines, trashLine, restoreFromTrash, getClosedTags, setTagClosed, moveLines, snapshot, restoreSnapshot, ensureRecurring, listRecurring, stopRecurring, updateRecurring,
   type RecurringRule, getSetting, setSetting, getLine, getRuleReminder, plannedOfRule, upcomingPlanned, setCheckbox, settlePlanned, setLineReminder, setRuleReminder, getTagColors, hasBalance, insertBalance, setInForecast, setTagColor, insertBlank, setCounts, settleEstimates, renameTag, clearPosition, clearTag, applyTagTitle, deleteTagTitle, getTagTitles, tagTitleDate, insertLine, setCreatedAt, listMonth, listMovements, monthSummaries, restoreLine, setExactAmount, setStatus,
   updateLine, type Line, type MonthSummary, setLineStyle, setRuleSchedule, nextDateOfRule, hasDeletedAfter, ruleDay, takeDropped, twinsOf, snapshotRule, startRuleFrom,
 } from '../db';
@@ -37,6 +37,8 @@ import { currentMonth, monthEnd, monthOf, sameMonth, shiftMonth, todayIso } from
 import { fixedStartDate, spentDate, reparse, statusAfterEdit, statusForNew } from '../lib/entries';
 import { formatEuro, formatLineAmount, formatMonth, formatNumber, formatShortDate, monthName } from '../lib/format';
 import { restoreBackup } from '../db/backup';
+import { TourBubble } from '../components/TourBubble';
+import { lessonAtOpening, setTourTarget, startLesson, tourActive, tourDid } from '../lib/tour';
 import { rereadSettings } from '../lib/settings';
 import { cancelAllReminders, cancelReminder, onReminderOpened, resyncAll, syncReminder } from '../lib/notifications';
 import { rawWithAmount } from '../lib/reminder';
@@ -58,6 +60,8 @@ import { useTheme } from '../lib/theme';
 interface ToastState { message: string; actionLabel?: string; onAction?: () => void }
 
 const TOAST_MS = 4000;
+/** Torno sull'app dopo almeno mezz'ora: per il tutorial è una nuova apertura. */
+const AWAY_MS = 30 * 60 * 1000;
 const NONE: ReadonlySet<number> = new Set();
 /** "2026-12" */
 const ymOfMonth = (m: MonthRef) => `${m.y}-${String(m.m).padStart(2, '0')}`;
@@ -204,6 +208,41 @@ function Note({ restored, onRestored }: { restored: boolean; onRestored: () => v
   }, [month, sync, reload]);
   useEffect(refreshFixed, [refreshFixed]);
 
+  // ---- Tutorial: una lezione a ogni apertura, per le prime 4; chi ha già delle spese non lo vede ----
+  const openLesson = (n: number) => startLesson(n, !listMonth(currentMonth()).some((l) => l.recurringId === null && !isBlank(l)));
+  useEffect(() => {
+    if (restored) return;
+    const opening = () => {
+      if (tourActive()) return;
+      const { lesson, save } = lessonAtOpening(getSetting('tour'), allLines().length > 0);
+      setSetting('tour', save);
+      if (lesson !== null) openLesson(lesson);
+    };
+    const first = setTimeout(opening, 700);
+    let left = 0;
+    const sub = AppState.addEventListener('change', (s) => {
+      if (s === 'background') left = Date.now();
+      else if (s === 'active' && left && Date.now() - left > AWAY_MS) opening();
+    });
+    return () => {
+      clearTimeout(first);
+      sub.remove();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [restored]);
+  // Punti che cambiano con la nota: la riga nuova, la prima voce che si può spostare, l'ultimo titolo
+  useEffect(() => {
+    setTourTarget('input', () => inputRef.current);
+    setTourTarget('row', () => {
+      const l = listData.find((it) => it.type === 'line' && it.line.recurringId === null && !isBlank(it.line));
+      return l?.type === 'line' ? rowRefs.current.get(l.line.id) : null;
+    });
+    setTourTarget('header', () => {
+      const h = listData.filter((it) => it.type === 'header').pop();
+      return h?.type === 'header' ? headRefs.current.get(h.tag) : null;
+    });
+  });
+
   useEffect(() => {
     if (restored) showToast({ message: 'Copia rimessa' });
   }, [restored, showToast]);
@@ -285,6 +324,7 @@ function Note({ restored, onRestored }: { restored: boolean; onRestored: () => v
     setCalPlanned(plannedForCalendar());
     setRules(listRecurring());
     setCalendarOpen(true);
+    tourDid('calendar');
   };
 
   const openDetail = (kind: DetailKind) => {
@@ -668,6 +708,7 @@ function Note({ restored, onRestored }: { restored: boolean; onRestored: () => v
       if (drop) setSelection(new Set([...(selection ?? []), ...(d.tag ? groupIds(d.tag) : [d.id])]));
       return;
     }
+    if (drop) tourDid('moved');
     if (d.tag) {
       if (drop && d.after !== null) moveGroup(d.tag, d.after);
       return;
@@ -1054,6 +1095,7 @@ function Note({ restored, onRestored }: { restored: boolean; onRestored: () => v
     markStep(true);
     putBack(step.state);
     if (!sameMonth(step.month, month)) setMonth(step.month);
+    if (dir === 'past') tourDid('undone');
   };
 
   /** Swipe sul titolo: via la categoria da questo mese, con tutte le sue voci (le fisse restano). */
@@ -1162,6 +1204,7 @@ function Note({ restored, onRestored }: { restored: boolean; onRestored: () => v
     const today = todayIso();
     openFixed.current = null;
     reveal(t.tag);
+    tourDid('title');
     const had = getTagTitles(ymOfMonth(month)).get(t.tag) ?? null;
     const { changed, undo } = applyTagTitle(ymOfMonth(month), t, today);
     // Titolo che c'era già più su: quello che scrivo adesso va comunque lì sotto
@@ -1218,6 +1261,7 @@ function Note({ restored, onRestored }: { restored: boolean; onRestored: () => v
       const rulesBefore = listRecurring().length;
       const ruleId = createRecurring(rp, day);
       const createdOver = listRecurring().length <= rulesBefore; // unita a una uguale
+      tourDid('fixed');
       if (p.time) setRuleReminder(ruleId, JSON.stringify({ time: p.time, alerts: null, v: 2 }));
       if (createdOver) return `${p.description}: c'era già, ora è una sola`;
       lastAutoFixed.current = { ruleId, ym: ymOf(rp.date) };
@@ -1229,6 +1273,8 @@ function Note({ restored, onRestored }: { restored: boolean; onRestored: () => v
     else if (p.kind !== 'balance') p = { ...p, tag: tagAbove() };
     p = withTitleDate(p);
     const id = insertLine(p, statusForNew(p, todayIso()));
+    if (p.kind === 'balance') tourDid('account');
+    else tourDid('line', ...(p.tag ? ['tagged' as const] : []), ...(statusForNew(p, todayIso()) === 'planned' ? ['planned' as const] : []));
     if (sameMonth(monthOf(p.date), month)) reveal(p.tag);
     if (!p.tag && p.kind !== 'balance') {
       // Riga libera sotto spazi o categorie: tiene il posto in cui l'ho scritta
@@ -1368,6 +1414,7 @@ function Note({ restored, onRestored }: { restored: boolean; onRestored: () => v
   const remove = (line: Line) => {
     cancelReminder(line);
     trashLine(line.id);
+    tourDid('removed');
     // Una fissa sparisce solo da questo mese: gli altri restano. Per fermarla del tutto: ↻ → Ferma.
     reload();
     showToast({
@@ -1637,6 +1684,7 @@ function Note({ restored, onRestored }: { restored: boolean; onRestored: () => v
     if (!hasAccount) setAccountOpen(false);
     setHasAccount(true);
     reload();
+    tourDid('account');
     showToast({ message: `Saldo conto: ${formatEuro(cents)}` });
   };
   const title = formatMonth(month.y, month.m, -1); // anno sempre visibile: "Dicembre 2026"
@@ -2087,6 +2135,7 @@ function Note({ restored, onRestored }: { restored: boolean; onRestored: () => v
         }}
         onClose={() => setAccountOpen(false)}
       />
+      <TourBubble place="note" theme={theme} keyboard={keyboardHeight ? keyboardHeight + BAR_H : 0} />
       <CalendarSheet
         visible={calendarOpen}
         selected={month}
@@ -2107,6 +2156,11 @@ function Note({ restored, onRestored }: { restored: boolean; onRestored: () => v
           setMonth(monthOf(line.date));
           setHighlightId(line.id);
           setCalendarOpen(false);
+        }}
+        onLesson={(n) => {
+          setCalendarOpen(false);
+          setMonth(currentMonth());
+          openLesson(n);
         }}
         onReplace={(b) => {
           try {

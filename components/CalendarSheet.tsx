@@ -15,7 +15,10 @@ import { NO_DAY } from '../lib/recurring';
 import { searchLines } from '../lib/search';
 import { monthStatement, yearStatement, type StatementLine } from '../lib/statement';
 import type { Backup } from '../db/backup';
+import { leaveCalendar, tourDid, tourRef } from '../lib/tour';
 import { BackupView } from './BackupView';
+import { TourBubble } from './TourBubble';
+import { TutorialView } from './TutorialView';
 import { SearchResults } from './SearchResults';
 import { TrashView } from './TrashView';
 import { YearSummary } from './YearSummary';
@@ -39,17 +42,23 @@ interface Props {
   onRestore: (t: TrashItem) => void;
   /** "Copia dei dati": sostituisce tutto. */
   onReplace: (b: Backup) => void;
+  /** "Tutorial": lezione da far ripartire nella nota. */
+  onLesson: (n: number) => void;
   onClose: () => void;
 }
 
 const ymOf = (m: MonthRef) => `${m.y}-${String(m.m).padStart(2, '0')}`;
 
-export function CalendarSheet({ visible, selected, current, summaries, rules, planned, theme, onPick, onPickLine, onRestore, onReplace, onClose }: Props) {
+export function CalendarSheet({ visible, selected, current, summaries, rules, planned, theme, onPick, onPickLine, onRestore, onReplace, onLesson, onClose }: Props) {
   const [dayView, setDayView] = useState<MonthRef | null>(null);
   const [yearView, setYearView] = useState<number | null>(null);
   const [trash, setTrash] = useState<TrashItem[] | null>(null); // null = non sto guardando gli eliminati
   const [backup, setBackup] = useState(false); // sto guardando "Copia dei dati"
+  const [tutorial, setTutorial] = useState(false); // sto guardando l'elenco delle lezioni
   const [query, setQuery] = useState('');
+  useEffect(() => {
+    if (!visible) leaveCalendar();
+  }, [visible]);
   const [focusYear, setFocusYear] = useState(selected.y);
   const viewYear = dayView?.y ?? selected.y;
   const years = useMemo(
@@ -64,6 +73,7 @@ export function CalendarSheet({ visible, selected, current, summaries, rules, pl
       setQuery('');
       setTrash(null);
       setBackup(false);
+      setTutorial(false);
     }
   }, [visible, selected]);
 
@@ -200,7 +210,10 @@ export function CalendarSheet({ visible, selected, current, summaries, rules, pl
         items={dayItems(dayView)}
         totalOut={dayBalance?.out ?? 0}
         totalApprox={dayBalance?.approx ?? false}
-        onOpenBalance={() => setBalanceView(dayView)}
+        onOpenBalance={() => {
+          setBalanceView(dayView);
+          tourDid('balance');
+        }}
         theme={theme}
         backLabel={`‹ ${dayView.y}`}
         onBack={() => {
@@ -242,6 +255,7 @@ export function CalendarSheet({ visible, selected, current, summaries, rules, pl
               setQuery('');
               setTrash(null);
               setBackup(false);
+              setTutorial(false);
               setYearView(null);
               setBalanceView(null);
               setDayView(current);
@@ -255,8 +269,9 @@ export function CalendarSheet({ visible, selected, current, summaries, rules, pl
             <Text style={[styles.barBtn, styles.bold, { color: theme.orange }]}>Fine</Text>
           </Pressable>
         </View>
-        {trash === null && !backup && balanceView === null && yearView === null && (
+        {trash === null && !backup && !tutorial && balanceView === null && yearView === null && (
           <TextInput
+            ref={tourRef('search')}
             style={[styles.search, { backgroundColor: theme.card, color: theme.text }]}
             value={query}
             onChangeText={setQuery}
@@ -267,7 +282,9 @@ export function CalendarSheet({ visible, selected, current, summaries, rules, pl
             returnKeyType="search"
           />
         )}
-        {backup ? (
+        {tutorial ? (
+          <TutorialView theme={theme} onBack={() => setTutorial(false)} onPick={onLesson} />
+        ) : backup ? (
           <BackupView theme={theme} onBack={() => setBackup(false)} onReplace={onReplace} />
         ) : trash !== null ? (
           <TrashView items={trash} theme={theme} onBack={() => setTrash(null)} onRestore={onRestore} />
@@ -276,7 +293,7 @@ export function CalendarSheet({ visible, selected, current, summaries, rules, pl
         ) : (
           <View style={styles.flex} {...swipe}>{body}</View>
         )}
-        {trash === null && !backup && !searching && balanceView === null && yearView === null && (
+        {trash === null && !backup && !tutorial && !searching && balanceView === null && yearView === null && (
           <View style={styles.links}>
             <Pressable onPress={() => setTrash(listTrash())} hitSlop={4} style={styles.trash}>
               <Text style={[styles.trashText, { color: theme.secondary }]}>Eliminati di recente</Text>
@@ -284,8 +301,12 @@ export function CalendarSheet({ visible, selected, current, summaries, rules, pl
             <Pressable onPress={() => setBackup(true)} hitSlop={4} style={styles.trash}>
               <Text style={[styles.trashText, { color: theme.secondary }]}>Copia dei dati</Text>
             </Pressable>
+            <Pressable onPress={() => setTutorial(true)} hitSlop={4} style={styles.trash}>
+              <Text style={[styles.trashText, { color: theme.secondary }]}>Tutorial</Text>
+            </Pressable>
           </View>
         )}
+        <TourBubble place="calendar" theme={theme} />
       </SafeAreaView>
     </Modal>
   );

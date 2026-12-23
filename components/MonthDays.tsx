@@ -5,6 +5,7 @@ import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { formatNumber, monthName } from '../lib/format';
 import type { MonthRef } from '../lib/parser';
 import type { Theme } from '../lib/theme';
+import { tourRef } from '../lib/tour';
 import { useSwipeMonth } from '../lib/useSwipeMonth';
 
 /** amountCents: spesa positiva, entrata negativa. */
@@ -140,6 +141,7 @@ export function MonthDays({ month, today, items, totalOut, totalApprox, onOpenBa
         </View>
 
         <Pressable
+          ref={tourRef('balance')}
           onPress={onOpenBalance}
           style={({ pressed }) => [styles.balButton, { backgroundColor: theme.card }, pressed && { opacity: 0.6 }]}
         >

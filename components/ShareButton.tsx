@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { Alert, Pressable, StyleSheet, Text } from 'react-native';
 import { sharePdf } from '../lib/sharePdf';
 import type { Theme } from '../lib/theme';
+import { tourRef } from '../lib/tour';
 
 interface Props {
   theme: Theme;
@@ -24,7 +25,7 @@ export function ShareButton({ theme, name, html }: Props) {
     }
   };
   return (
-    <Pressable onPress={share} disabled={busy} style={({ pressed }) => [styles.btn, { backgroundColor: theme.card }, (pressed || busy) && { opacity: 0.6 }]}>
+    <Pressable ref={tourRef('share')} onPress={share} disabled={busy} style={({ pressed }) => [styles.btn, { backgroundColor: theme.card }, (pressed || busy) && { opacity: 0.6 }]}>
       <Text style={[styles.text, { color: theme.orange }]}>Condividi</Text>
     </Pressable>
   );

@@ -95,6 +95,7 @@ beforeEach(async () => {
   db.initDb();
   (jest.requireMock('expo-sqlite') as any).__db
     .exec('DELETE FROM lines; DELETE FROM recurring; DELETE FROM recurring_log; DELETE FROM tag_titles; DELETE FROM tag_colors; DELETE FROM settings; DELETE FROM trash;');
+  db.setSetting('tour', '4');
   root = createRoot();
   await run(() => root.render(<NoteScreen />));
 });
@@ -1038,5 +1039,114 @@ describe('copia dei dati', () => {
     await pick(JSON.stringify({ ...good, tables: { ...good.tables, 'x; DROP TABLE lines': [{ a: 1 }], lines: good.tables.lines.map((l: any) => ({ ...l, 'id) --': 1 })) } }));
     await confirm();
     expect(all()).toEqual(before);
+  });
+});
+
+describe('tutorial guidato', () => {
+  const see = () => texts(root.container);
+  const wait = (ms: number) => act(async () => { jest.advanceTimersByTime(ms); });
+  const clear = async (label: string) => {
+    await tap(label);
+    await run(() => row().props.onChangeText(''));
+    await run(() => row().props.onKeyPress({ nativeEvent: { key: 'Backspace' } }));
+  };
+  const sql = (q: string) => (jest.requireMock('expo-sqlite') as any).__db.exec(q);
+  const reopen = async () => {
+    await run(() => root.unmount());
+    root = createRoot();
+    await run(() => root.render(<NoteScreen />));
+    await wait(1000);
+  };
+  const lesson = async (title: string) => {
+    await tap('Dicembre');
+    await tap('Tutorial');
+    await tap(title);
+  };
+  afterEach(() => act(async () => require('../../lib/tour').endTour()));
+
+  test('una lezione a ogni apertura per le prime 4, poi basta', async () => {
+    sql("DELETE FROM settings WHERE key = 'tour'");
+    const first = ['Scrivi pizza 12', 'Scrivi regalo 30 domani', 'Tieni premuta', 'Tocca il nome del mese'];
+    for (const [i, t] of first.entries()) {
+      await reopen();
+      expect(see()).toContain(t);
+      if (i === 0) await enter('pizza 12'); // da qui in poi c'è già una spesa, ma continua
+      await tap(i === 0 ? 'Ho capito' : 'Salta');
+      expect(see()).not.toContain(t);
+    }
+    await reopen();
+    expect(see()).not.toContain('Avanti');
+    expect(see()).not.toContain('Ho capito');
+  });
+
+  test('chi ha già delle spese non lo vede, nemmeno se poi le cancella', async () => {
+    await enter('pizza 12');
+    sql("DELETE FROM settings WHERE key = 'tour'");
+    await reopen();
+    expect(see()).not.toContain('Salta');
+    db.deleteLine(db.listMonth(DIC)[0].id);
+    await reopen();
+    expect(see()).not.toContain('Salta');
+  });
+
+  test('passa da solo quando faccio quello che dice', async () => {
+    await lesson('Scrivere una spesa');
+    await enter('pizza 12');
+    expect(see()).toContain('Il conto si fa da solo');
+    await tap('Ho capito');
+
+    await lesson('Previste e fisse');
+    await enter('pane 3'); // non è una prevista: aspetta
+    expect(see()).toContain('Scrivi regalo 30 domani');
+    await enter('regalo 30 domani');
+    expect(see()).toContain('Le spese future finiscono qui');
+    await tap('Avanti');
+    await enter('luce 40 ogni mese');
+    expect(see()).toContain('tornano da sole');
+    await tap('Ho capito');
+
+    await lesson('Spostare ed eliminare');
+    expect(see()).not.toContain('Scrivi caffè');
+    await dragTo('pizza', 'pane');
+    expect(see()).toContain('Scorrila verso sinistra');
+    await clear('pane');
+    expect(see()).toContain('Ci hai ripensato?');
+    await run(() => (root.container.queryAll((i: any) => i.props?.accessibilityLabel === "Annulla l'ultima modifica")[0] as any).props.onClick({ stopPropagation() {}, nativeEvent: {} }));
+    expect(see()).not.toContain('Ci hai ripensato?');
+    expect(note()).toContain('pane');
+
+    await lesson('Categorie');
+    await enter('#regali');
+    expect(see()).toContain('Ora scrivi libro 12');
+    await enter('libro 12');
+    expect(db.listMonth(DIC).find((l) => l.description === 'libro')!.tag).toBe('regali');
+    expect(see()).toContain('Tocca il titolo');
+    await tap('Ho capito');
+
+    await lesson('Saldo del conto');
+    await enter('saldo 500');
+    expect(see()).toContain('Questo è quanto ti resta');
+    await tap('Ho capito');
+    expect(see()).not.toContain('Questo è quanto');
+  });
+
+  test('nota vuota: prima fa scrivere una voce da spostare', async () => {
+    await lesson('Spostare ed eliminare');
+    expect(see()).toContain('Scrivi caffè 1,20');
+    await enter('caffè 1,20');
+    expect(see()).toContain('Tieni premuta');
+  });
+
+  test('nel calendario; chiuderlo a metà finisce la lezione', async () => {
+    await lesson('Calendario e bilancio');
+    await tap('Dicembre');
+    expect(see()).toContain('Qui cerchi in tutti i mesi');
+    await tap('Avanti');
+    await tap('Bilancio del mese');
+    expect(see()).toContain('Condividi crea un PDF');
+    await tap('Fine');
+    expect(see()).not.toContain('Ho capito');
+    await tap('Dicembre');
+    expect(see()).not.toContain('Condividi crea un PDF');
   });
 });
