@@ -78,7 +78,7 @@ beforeEach(async () => {
   jest.useFakeTimers({ now: NOW });
   db.initDb();
   (jest.requireMock('expo-sqlite') as any).__db
-    .exec('DELETE FROM lines; DELETE FROM recurring; DELETE FROM recurring_log; DELETE FROM tag_titles; DELETE FROM tag_colors;');
+    .exec('DELETE FROM lines; DELETE FROM recurring; DELETE FROM recurring_log; DELETE FROM tag_titles; DELETE FROM tag_colors; DELETE FROM settings;');
   root = createRoot();
   await run(() => root.render(<NoteScreen />));
 });
@@ -219,5 +219,37 @@ describe('data su qualsiasi riga', () => {
     await enter('chiedere la taglia');
     await tap('chiedere');
     expect(root.container.queryAll((i: any) => i.props?.accessibilityLabel === 'Data')).toHaveLength(0);
+  });
+});
+
+describe('stime: cifra più bassa o più alta', () => {
+  const spent = (m = DIC) => db.monthSummaries().find((x) => x.ym === `${m.y}-${String(m.m).padStart(2, '0')}`)?.spent;
+  const foot = () => texts(root.container).match(/di cui stimati[^c]*(conto la più (alta|bassa))?/)?.[0].replace(/\s+/g, ' ');
+
+  test('toccando la scritta cambia per tutto il mese, anche per le voci nuove, e si torna indietro', async () => {
+    await enter('cena 30-50', 'pizza 12');
+    expect(spent()).toBe(6200);
+    expect(foot()).toBe('di cui stimati: ≈ 50,00 € · conto la più alta');
+    await tap('di cui stimati');
+    expect(spent()).toBe(4200);
+    expect(foot()).toBe('di cui stimati: ≈ 30,00 € · conto la più bassa');
+    await enter('scarpe 60-90 il 28');
+    expect(spent()).toBe(10200);
+    await tap('di cui stimati');
+    expect(spent()).toBe(15200);
+  });
+
+  test('gli altri mesi non cambiano, e il saldo segue la scelta', async () => {
+    await enter('saldo 500', 'cena 30-50', 'viaggio 100-200 il 10 gennaio');
+    await tap('di cui stimati');
+    expect(spent()).toBe(3000);
+    expect(spent({ y: 2027, m: 1 })).toBe(20000);
+    const { balanceAt } = require('../../lib/balance');
+    expect(balanceAt(db.listMovements(), '2026-12-31', true).value).toBe(47000);
+  });
+
+  test('con una sola cifra stimata la scritta resta com\'era', async () => {
+    await enter('cena ~30');
+    expect(foot()).toBe('di cui stimati: ≈ 30,00 €');
   });
 });

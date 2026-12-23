@@ -704,6 +704,25 @@ export function setSetting(key: string, value: string) {
   db.runSync('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value', key, value);
 }
 
+// ---------- Stime "30-50": conta la più alta o la più bassa, mese per mese ----------
+
+/** In questo mese ("2026-12") delle stime conto la cifra più bassa? Di base la più alta. */
+export const countsLow = (ym: string) => getSetting(`low:${ym}`) === '1';
+
+export function setCountsLow(ym: string, low: boolean) {
+  setSetting(`low:${ym}`, low ? '1' : '0');
+  settleEstimates();
+}
+
+/** Ogni spesa "30-50" conta come scelto per il suo mese, anche se è nuova o arriva da un altro mese. */
+export function settleEstimates() {
+  db.runSync(
+    `UPDATE lines SET amount_cents = CASE
+       WHEN 'low:' || substr(date, 1, 7) IN (SELECT key FROM settings WHERE value = '1') THEN range_lo ELSE range_hi END
+     WHERE kind = 'expense' AND range_lo IS NOT NULL AND range_hi IS NOT NULL`,
+  );
+}
+
 export interface CalendarItem { ym: string; day: number; description: string; amountCents: number; isEstimate: boolean }
 
 /** Previste non fisse, per il calendario (pallino arancione). */
