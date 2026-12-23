@@ -8,7 +8,7 @@ import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import { StatusBar } from 'expo-status-bar';
 import * as Clipboard from 'expo-clipboard';
 import {
-  createRecurring, plannedForCalendar, setPositions, removeRecurrence, setDate, plannedFromIds, type CalendarItem, settleFixed, deleteBalances, deleteLine, allLines, trashLine, restoreFromTrash, getClosedTags, setTagClosed, moveLines, snapshot, restoreSnapshot, ensureRecurring, listRecurring, stopRecurring, updateRecurring,
+  createRecurring, plannedForCalendar, setPositions, removeRecurrence, setDate, plannedFromIds, type CalendarItem, settleFixed, deleteBalances, deleteLine, trashLine, restoreFromTrash, getClosedTags, setTagClosed, moveLines, snapshot, restoreSnapshot, ensureRecurring, listRecurring, stopRecurring, updateRecurring,
   type RecurringRule, getSetting, setSetting, getLine, getRuleReminder, plannedOfRule, upcomingPlanned, setCheckbox, settlePlanned, setLineReminder, setRuleReminder, getTagColors, hasBalance, insertBalance, setInForecast, setTagColor, insertBlank, setCounts, settleEstimates, renameTag, clearPosition, clearTag, applyTagTitle, deleteTagTitle, getTagTitles, tagTitleDate, insertLine, setCreatedAt, listMonth, listMovements, monthSummaries, restoreLine, setExactAmount, setStatus,
   updateLine, type Line, type MonthSummary, setLineStyle, setRuleSchedule, nextDateOfRule, hasDeletedAfter, ruleDay, takeDropped, twinsOf, snapshotRule, startRuleFrom,
 } from '../db';
@@ -37,7 +37,6 @@ import { currentMonth, monthEnd, monthOf, sameMonth, shiftMonth, todayIso } from
 import { fixedStartDate, spentDate, reparse, statusAfterEdit, statusForNew } from '../lib/entries';
 import { formatEuro, formatLineAmount, formatMonth, formatNumber, formatShortDate, monthName } from '../lib/format';
 import { restoreBackup } from '../db/backup';
-import { Welcome } from '../components/Welcome';
 import { rereadSettings } from '../lib/settings';
 import { cancelAllReminders, cancelReminder, onReminderOpened, resyncAll, syncReminder } from '../lib/notifications';
 import { rawWithAmount } from '../lib/reminder';
@@ -204,12 +203,6 @@ function Note({ restored, onRestored }: { restored: boolean; onRestored: () => v
     if (ids.length) reload();
   }, [month, sync, reload]);
   useEffect(refreshFixed, [refreshFixed]);
-
-  // Benvenuto: solo alla prima apertura, e solo se non c'è ancora niente di scritto
-  const [welcome, setWelcome] = useState(() => getSetting('welcomed') === null && allLines().length === 0);
-  useEffect(() => {
-    if (!welcome) setSetting('welcomed', '1');
-  }, [welcome]);
 
   useEffect(() => {
     if (restored) showToast({ message: 'Copia rimessa' });
@@ -2094,7 +2087,6 @@ function Note({ restored, onRestored }: { restored: boolean; onRestored: () => v
         }}
         onClose={() => setAccountOpen(false)}
       />
-      {welcome && <Welcome theme={theme} onClose={() => setWelcome(false)} />}
       <CalendarSheet
         visible={calendarOpen}
         selected={month}

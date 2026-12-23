@@ -33,7 +33,6 @@ Scrivi `palestra 35 il 5 ogni mese` e l'app capisce da sola importo, giorno e ri
 - **Ricerca** in tutti i mesi insieme.
 - **Estratto conto in PDF**, del mese o dell'anno, da condividere.
 - **Copia dei dati**: tutto in un file, da rimettere anche su un altro telefono.
-- **Tutorial**: una schermata alla prima apertura e la guida "Come funziona", con tutte le funzioni.
 - **Tema chiaro e scuro**, come quello del telefono.
 
 ## Come si scrive

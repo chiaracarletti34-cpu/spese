@@ -95,7 +95,6 @@ beforeEach(async () => {
   db.initDb();
   (jest.requireMock('expo-sqlite') as any).__db
     .exec('DELETE FROM lines; DELETE FROM recurring; DELETE FROM recurring_log; DELETE FROM tag_titles; DELETE FROM tag_colors; DELETE FROM settings; DELETE FROM trash;');
-  db.setSetting('welcomed', '1');
   root = createRoot();
   await run(() => root.render(<NoteScreen />));
 });
@@ -1039,45 +1038,5 @@ describe('copia dei dati', () => {
     await pick(JSON.stringify({ ...good, tables: { ...good.tables, 'x; DROP TABLE lines': [{ a: 1 }], lines: good.tables.lines.map((l: any) => ({ ...l, 'id) --': 1 })) } }));
     await confirm();
     expect(all()).toEqual(before);
-  });
-});
-
-describe('tutorial', () => {
-  const see = () => texts(root.container);
-  const reopen = async () => {
-    await run(() => root.unmount());
-    root = createRoot();
-    await run(() => root.render(<NoteScreen />));
-  };
-  const forget = () => (jest.requireMock('expo-sqlite') as any).__db.exec("DELETE FROM settings WHERE key = 'welcomed'");
-
-  test('benvenuto alla prima apertura, poi mai più', async () => {
-    forget();
-    await reopen();
-    expect(see()).toContain('Benvenuti in Spicci');
-    await reopen(); // chiusa senza toccare Continua: c'è ancora
-    await tap('Continua');
-    expect(see()).not.toContain('Benvenuti in Spicci');
-    await reopen();
-    expect(see()).not.toContain('Benvenuti in Spicci');
-  });
-
-  test('chi ha già delle spese non lo vede, nemmeno se poi le cancella', async () => {
-    await enter('pizza 12');
-    forget();
-    await reopen();
-    expect(see()).not.toContain('Benvenuti in Spicci');
-    db.deleteLine(db.listMonth(DIC)[0].id);
-    await reopen();
-    expect(see()).not.toContain('Benvenuti in Spicci');
-  });
-
-  test('"Come funziona" in fondo al calendario, con tutte le voci', async () => {
-    const { GUIDE } = require('../../lib/guide');
-    await tap('Dicembre');
-    await tap('Come funziona');
-    for (const s of GUIDE) for (const i of s.items) expect(see()).toContain(i.title);
-    await tap('‹ Calendario');
-    expect(see()).toContain('Eliminati di recente');
   });
 });
