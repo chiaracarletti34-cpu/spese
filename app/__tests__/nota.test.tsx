@@ -1150,3 +1150,52 @@ describe('tutorial guidato', () => {
     expect(see()).not.toContain('Condividi crea un PDF');
   });
 });
+
+describe('"Fine" sopra la tastiera', () => {
+  const openKeyboard = async () => {
+    const { Keyboard } = require('react-native');
+    const spy = jest.spyOn(Keyboard, 'addListener').mockImplementation(((name: string, cb: any) => {
+      if (/Show$/.test(name)) shows.push(cb);
+      return { remove() {} };
+    }) as any);
+    const shows: ((e: any) => void)[] = [];
+    await run(() => root.unmount());
+    root = createRoot();
+    await run(() => root.render(<NoteScreen />));
+    spy.mockRestore();
+    await run(() => shows.forEach((cb) => cb({ endCoordinates: { height: 300 } })));
+  };
+
+  test('salva la riga nuova; senza testo chiude e basta', async () => {
+    await openKeyboard();
+    await run(() => bottom().props.onFocus({}));
+    await tap('Fine');
+    expect(db.listMonth(DIC)).toHaveLength(0);
+    await run(() => bottom().props.onChangeText('pizza 12'));
+    await tap('Fine');
+    expect(db.listMonth(DIC).map((l) => [l.description, l.amountCents])).toEqual([['pizza', 1200]]);
+    await tap('Fine'); // il campo è vuoto: niente doppioni
+    expect(db.listMonth(DIC)).toHaveLength(1);
+  });
+
+  test('mentre cambio una riga già scritta non tocca quella nuova', async () => {
+    await enter('pane 3');
+    await openKeyboard();
+    await run(() => bottom().props.onFocus({}));
+    await run(() => bottom().props.onChangeText('pizza 12'));
+    await tap('pane');
+    await run(() => row().props.onFocus({}));
+    await tap('Fine');
+    expect(db.listMonth(DIC).map((l) => l.description)).toEqual(['pane']);
+  });
+
+  test('nel tutorial fa passare al fumetto dopo', async () => {
+    await openKeyboard();
+    await act(async () => require('../../lib/tour').startLesson(0, true));
+    await run(() => bottom().props.onFocus({}));
+    await run(() => bottom().props.onChangeText('pizza 12'));
+    await tap('Fine');
+    expect(texts(root.container)).toContain('Il conto si fa da solo');
+    await act(async () => require('../../lib/tour').endTour());
+  });
+});

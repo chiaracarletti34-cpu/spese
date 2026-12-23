@@ -1391,6 +1391,13 @@ function Note({ restored, onRestored }: { restored: boolean; onRestored: () => v
     } else if (msg) showToast({ message: msg });
   };
 
+  /** "Fine" sopra la tastiera: chiude e salva quello che ho scritto, anche nella riga nuova (senza testo chiude e basta). */
+  const finish = () => {
+    Keyboard.dismiss();
+    // Le righe già scritte hanno getText e si salvano da sole quando la tastiera si chiude
+    if (activeInput.current && !activeInput.current.getText && draft.trim()) submit();
+  };
+
   /** Testo incollato con più righe: ogni riga diventa una voce, come in una nota. */
   const onDraftChange = (v: string) => {
     if (!hasLineBreak(v)) {
@@ -2201,7 +2208,7 @@ function Note({ restored, onRestored }: { restored: boolean; onRestored: () => v
               );
             })}
             <View style={styles.flex} />
-            <Pressable onPress={() => Keyboard.dismiss()} hitSlop={8} style={styles.fmtBtn}>
+            <Pressable onPress={finish} hitSlop={8} style={styles.fmtBtn}>
               <Text style={[styles.fmtDone, { color: theme.orange }]}>Fine</Text>
             </Pressable>
           </View>
