@@ -27,8 +27,13 @@ Scrivi `palestra 35 il 5 ogni mese` e l'app capisce da sola importo, giorno e ri
 - **Ripetizioni su misura**: ogni giorno, ogni 2 settimane, ogni 3 mesi, ogni anno o quanto si vuole.
 - **Stime e intervalli**: con `~50` o `30-40` anche i totali diventano una stima, segnata con ≈.
 - **Spese escluse dai conti**: ogni voce si può togliere dal saldo senza cancellarla.
-- **Più righe insieme**: si selezionano per spostarle, copiarle o eliminarle.
-- **Annulla** dopo ogni eliminazione.
+- **Più righe insieme**: si selezionano per spostarle, copiarle, riordinarle per data o eliminarle.
+- **Come nelle Note**: si trascinano le voci e le categorie intere, si lasciano righe vuote, si chiudono i titoli con una freccina.
+- **Annulla e ripeti**: due frecce in alto, fino a 30 passi. Le voci eliminate si recuperano per 30 giorni.
+- **Ricerca** in tutti i mesi insieme.
+- **Estratto conto in PDF**, del mese o dell'anno, da condividere.
+- **Copia dei dati**: tutto in un file, da rimettere anche su un altro telefono.
+- **Tutorial**: una schermata alla prima apertura e la guida "Come funziona", con tutte le funzioni.
 - **Tema chiaro e scuro**, come quello del telefono.
 
 ## Come si scrive
@@ -41,9 +46,11 @@ Scrivi `palestra 35 il 5 ogni mese` e l'app capisce da sola importo, giorno e ri
 | `cena 30 sabato` · `dentista 60 domani alle 15` | data relativa, anche con l'ora |
 | `+1200 stipendio` · `ho ricevuto 1200 stipendio` | entrata |
 | `spesa ~50` · `circa 50` · `50?` | stima di 50 € |
-| `regali 30-40` | stima: conta 40 €, il caso prudente, e conserva l'intervallo |
+| `regali 30-40` | stima: conta 40 €, il caso prudente; si può scegliere la più bassa o la media |
 | `conad 45 #spesa` | va sotto il titolo "Spesa", con il suo totale |
 | `affitto 400 il 5 ogni mese` · `bollo 180 il 15/1 ogni anno` | spesa fissa: compare da sola nei mesi giusti |
+| `#regali 28/12` | titolo di una categoria: le voci sotto sono previste per quel giorno |
+| `Fisse` | le voci scritte sotto si ripetono ogni mese |
 | `saldo 2.340` | quanto c'è sul conto |
 | `comprare il latte` | nota, fuori dai totali |
 
@@ -63,10 +70,10 @@ Scrivi `palestra 35 il 5 ogni mese` e l'app capisce da sola importo, giorno e ri
 app/          schermata principale
 components/   righe, intestazione del mese, calendario, pannelli
 db/           schema SQLite e query
-lib/          parser, ricorrenze, saldo, date, notifiche
+lib/          parser, ricorrenze, saldo, date, notifiche, estratto conto
 ```
 
-Gli importi sono sempre in centesimi interi. Il parser (`lib/parser.ts`) è una funzione pura, con test unitari come ricorrenze, saldo e avvisi.
+Gli importi sono sempre in centesimi interi. Il parser (`lib/parser.ts`) è una funzione pura, con test unitari come ricorrenze, saldo e avvisi. Anche la schermata principale è provata dai test, scrivendo le righe come sul telefono.
 
 ## Sviluppo
 
@@ -80,7 +87,7 @@ Su Windows con PowerShell, se `npm` è bloccato: `npm.cmd` e `npx.cmd`.
 
 ## Tecnologie
 
-React Native, Expo SDK 58, TypeScript, expo-sqlite, expo-notifications, Jest.
+React Native, Expo SDK 58, TypeScript, expo-sqlite, expo-notifications, expo-print, Jest.
 
 ## Licenza
 
