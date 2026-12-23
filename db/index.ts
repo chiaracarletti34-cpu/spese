@@ -58,7 +58,7 @@ interface Row {
 const db = SQLite.openDatabaseSync('spese.db');
 
 // La 15 è stata usata per una prova poi tolta: dalla 14 si passa alla 16.
-const SCHEMA_VERSION = 18;
+const SCHEMA_VERSION = 19;
 
 export function initDb() {
   const v = db.getFirstSync<{ user_version: number }>('PRAGMA user_version')?.user_version ?? 0;
@@ -186,6 +186,14 @@ export function initDb() {
       ALTER TABLE recurring ADD COLUMN low INTEGER NOT NULL DEFAULT 0;
       UPDATE lines SET low = 1 WHERE 'low:' || substr(date, 1, 7) IN (SELECT key FROM settings WHERE value = '1');
       DELETE FROM settings WHERE key LIKE 'low:%';
+    `);
+  }
+  if (v < 19) {
+    // v19: "Fisse" scritto da solo creava ogni mese un promemoria fisso senza nome, invisibile: lo tolgo
+    db.execSync(`
+      DELETE FROM lines WHERE recurring_id IN (SELECT id FROM recurring WHERE kind = 'note' AND TRIM(description) = '');
+      DELETE FROM recurring_log WHERE recurring_id IN (SELECT id FROM recurring WHERE kind = 'note' AND TRIM(description) = '');
+      DELETE FROM recurring WHERE kind = 'note' AND TRIM(description) = '';
     `);
   }
   if (v < SCHEMA_VERSION) db.execSync(`PRAGMA user_version = ${SCHEMA_VERSION};`);

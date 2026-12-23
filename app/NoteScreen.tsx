@@ -48,7 +48,7 @@ import { stripMarks } from '../lib/rich';
 /** Id della barra sopra la tastiera (grassetto, corsivo…). */
 /** Altezza della barra sopra la tastiera. */
 const BAR_H = 47;
-import { followsTitle, parseTagTitle, parseTitleEdit, type TagTitle } from '../lib/tagTitle';
+import { followsTitle, isFixedTitle, parseTagTitle, parseTitleEdit, type TagTitle } from '../lib/tagTitle';
 import { isBlank } from '../lib/blank';
 import { bottomTag, groupLines, tagLabel, type ListItem } from '../lib/tags';
 import { useTheme } from '../lib/theme';
@@ -245,6 +245,7 @@ export default function NoteScreen() {
   const goMonth = useCallback((delta: number) => {
     setEditingId(null);
     setSelection(null);
+    openFixed.current = null;
     setMonth((m) => shiftMonth(m, delta));
   }, []);
 
@@ -1063,6 +1064,16 @@ export default function NoteScreen() {
 
   /** Titolo appena scritto ("#regali"): finché non salto una riga, le voci nuove vanno lì. */
   const openTag = useRef<{ ym: string; tag: string } | null>(null);
+  /** Ho scritto "Fisse": finché non salto una riga (o cambio mese), le voci nuove si ripetono ogni mese. */
+  const openFixed = useRef<string | null>(null);
+  const startFixedList = () => {
+    openTag.current = null;
+    openFixed.current = ymOfMonth(month);
+    return 'Scrivi le fisse: si ripetono ogni mese';
+  };
+  /** "ogni mese" senza dire cosa: non salvo una fissa senza nome, che non si vedrebbe. */
+  const namelessFixed = (p: ParsedLine) => p.recurring && p.amountCents === null && !p.description.trim();
+  const NAMELESS = 'Scrivi anche cosa: es. luce 40 ogni mese';
   const shownNow = () => groupLines(listMonth(month), NONE, {}, getTagTitles(ymOfMonth(month)));
   const linesOf = (its: ListItem<Line>[]) => its.flatMap((it) => (it.type === 'line' ? [it.line] : []));
   /** Categoria sopra il punto in cui sto scrivendo. */
@@ -1110,6 +1121,7 @@ export default function NoteScreen() {
   /** "#regali" o "#regali il 28": titolo della categoria, con la data per tutte le voci sotto. Restituisce l'avviso. */
   const applyTitle = (t: TagTitle): ToastState => {
     const today = todayIso();
+    openFixed.current = null;
     const had = getTagTitles(ymOfMonth(month)).get(t.tag) ?? null;
     const { changed, undo } = applyTagTitle(ymOfMonth(month), t, today);
     // Titolo che c'era già più su: quello che scrivo adesso va comunque lì sotto
@@ -1150,9 +1162,13 @@ export default function NoteScreen() {
   /** Salva una riga di testo. Restituisce cosa mostrare nell'avviso (se serve). */
   const addOne = (text: string): string | null => {
     lastAutoFixed.current = null;
+    if (isFixedTitle(text)) return startFixedList();
     const title = parseTagTitle(text, new Date(), month);
     if (title) return applyTitle(title).message;
     let p = parseLine(text, new Date(), month);
+    if (namelessFixed(p)) return NAMELESS;
+    // Sotto "Fisse": si ripete ogni mese anche senza scriverlo
+    if (openFixed.current === ymOfMonth(month) && !p.recurring && p.kind !== 'balance') p = { ...p, recurring: true, every: 1, unit: 'month' };
     if (p.recurring && (p.kind === 'expense' || p.kind === 'income' || p.kind === 'note')) {
       // Spesa fissa (o promemoria fisso senza cifra): salvo la regola, le righe dei mesi le genera refreshFixed.
       // Ogni mese: parte dal mese scritto ("5 ottobre") o, se c'è solo il giorno, da quello che sto guardando.
@@ -1245,6 +1261,7 @@ export default function NoteScreen() {
 
   /** Invio senza testo: resta una riga vuota in fondo, come in Note, e la categoria sopra è finita. Da lì il mese tiene l'ordine che si vede. */
   const addBlank = () => {
+    openFixed.current = null;
     openTag.current = null;
     const its = shownNow();
     // Subito sotto un titolo ancora senza voci è solo uno spazio: la categoria non è finita
@@ -1260,7 +1277,7 @@ export default function NoteScreen() {
   const submit = () => {
     const text = draft.trim();
     if (!text) return addBlank();
-    const title = parseTagTitle(text, new Date(), month);
+    const title = isFixedTitle(text) ? null : parseTagTitle(text, new Date(), month);
     if (title) {
       const done = applyTitle(title);
       afterAdd();
@@ -1268,6 +1285,7 @@ export default function NoteScreen() {
     }
     // "ogni 15 del mese regali" senza cifra: non la salvo come nota muta, chiedo l'importo e lascio il testo.
     const check = parseLine(text, new Date(), month);
+    if (namelessFixed(check) && !isFixedTitle(text)) return showToast({ message: NAMELESS });
     const msg = addOne(text);
     const auto = lastAutoFixed.current;
     afterAdd();
@@ -1297,7 +1315,11 @@ export default function NoteScreen() {
       setDraft('');
       return;
     }
-    lines.forEach((l) => addOne(l));
+    // Una riga vuota nel testo incollato chiude l'elenco delle fisse
+    for (const part of v.split(/(?:(?:\r\n|[\r\n\u2028\u2029\u0085\v\f])[ \t]*){2,}/)) {
+      splitPasted(part).forEach((l) => addOne(l));
+      openFixed.current = null;
+    }
     afterAdd();
     showToast({ message: lines.length === 1 ? 'Aggiunta 1 riga' : `Aggiunte ${lines.length} righe` });
   };
@@ -1324,6 +1346,14 @@ export default function NoteScreen() {
     const t = text.trim();
     if (t === row.raw) return;
     if (!t) return remove(row);
+    if (row.recurringId === null && isFixedTitle(t)) {
+      cancelReminder(row);
+      deleteLine(row.id);
+      reload();
+      showToast({ message: startFixedList() });
+      return inputRef.current?.focus();
+    }
+    if (row.recurringId === null && namelessFixed(parseLine(t, new Date(), month))) return showToast({ message: NAMELESS });
     const title = row.recurringId === null ? parseTagTitle(t, new Date(), month) : null;
     if (title) {
       // la riga è diventata il titolo di una categoria

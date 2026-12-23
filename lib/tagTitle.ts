@@ -54,3 +54,7 @@ export function followsTitle(l: Dated, titleDate: string | null): boolean {
   const p = parseLine(l.raw, new Date(l.createdAt), monthOf(l.date));
   return !p.hasExplicitDate && (l.date === titleDate || l.date === p.date);
 }
+
+/** "Fisse", "Spese fisse:", "#fisse" da soli su una riga: quello che scrivo sotto si ripete ogni mese. */
+export const isFixedTitle = (text: string): boolean =>
+  /^#?(?:le\s+)?(?:mie\s+)?(?:spese[\s_]+)?fiss[ae]\s*:?$/i.test(stripMarks(text).trim());

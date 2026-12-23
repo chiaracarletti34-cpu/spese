@@ -702,3 +702,61 @@ describe('cerca nel calendario', () => {
     expect(see()).toContain('pizza al taglio');
   });
 });
+
+describe('elenco delle fisse', () => {
+  const JAN = { y: 2027, m: 1 };
+  const names = (m = DIC) => db.listMonth(m).filter((l) => l.recurringId !== null).map((l) => l.description);
+
+  test.each(['Fisse', 'fisse:', 'spese fisse', '#fisse'])('"%s" da solo: le voci sotto si ripetono, fino alla riga vuota', async (t) => {
+    await enter(t, 'luce 40', '+500 stipendio', 'chiamare idraulico', '', 'pizza 12');
+    expect(names()).toEqual(['luce', 'stipendio', 'chiamare idraulico']);
+    expect(names(JAN)).toEqual(['luce', 'stipendio', 'chiamare idraulico']);
+    expect(note()).toEqual(['luce', 'stipendio', 'chiamare idraulico', '', 'pizza']);
+    expect(note(JAN)).toHaveLength(3);
+  });
+
+  test('un titolo di categoria chiude l\'elenco', async () => {
+    await enter('fisse', 'luce 40', '#regali', 'libro 12');
+    expect(names()).toEqual(['luce']);
+    expect(note()).toEqual(['luce', 'REGALI', 'libro']);
+  });
+
+  test('incollato da Note', async () => {
+    await run(() => bottom().props.onChangeText('Fisse\nluce 40\ngas 30\n\npizza 12'));
+    expect(names()).toEqual(['luce', 'gas']);
+    expect(note()).toEqual(['luce', 'gas', 'pizza']);
+    await run(() => bottom().props.onChangeText('Fisse\u2028acqua 20\u2028\u2028cinema 9'));
+    expect(names()).toEqual(['luce', 'gas', 'acqua']);
+  });
+
+  test('scritto dentro una riga, in mezzo alla nota', async () => {
+    await enter('pizza 12', 'cinema 9');
+    await tap('pizza');
+    await run(() => row().props.onSubmitEditing({ nativeEvent: {} }));
+    await run(() => row().props.onChangeText('Fisse'));
+    await run(() => row().props.onSubmitEditing({ nativeEvent: {} }));
+    await enter('luce 40');
+    expect(note()).toEqual(['luce', 'pizza', 'cinema']);
+    expect(names(JAN)).toEqual(['luce']);
+  });
+
+  test('"ogni mese" senza dire cosa non crea una riga invisibile', async () => {
+    await enter('ogni mese');
+    expect(db.listMonth(DIC)).toEqual([]);
+    expect(db.listRecurring()).toEqual([]);
+    expect(texts(root.container)).toContain('Scrivi anche cosa');
+  });
+
+  test('le righe invisibili create prima spariscono all\'aggiornamento', async () => {
+    const { parseLine } = require('../../lib/parser');
+    await enter('luce 40 ogni mese');
+    db.createRecurring(parseLine('fisse', NOW, DIC), 10);
+    db.ensureRecurring('2027-01');
+    expect(db.listMonth(DIC)).toHaveLength(2);
+    (jest.requireMock('expo-sqlite') as any).__db.exec('PRAGMA user_version = 18');
+    db.initDb();
+    expect(db.listMonth(DIC).map((l) => l.description)).toEqual(['luce']);
+    expect(db.listMonth(JAN).map((l) => l.description)).toEqual(['luce']);
+    expect(db.listRecurring()).toHaveLength(1);
+  });
+});
