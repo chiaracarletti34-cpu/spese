@@ -17,12 +17,6 @@ export function setBold(v: boolean) {
   listeners.forEach((l) => l());
 }
 
-/** Ho rimesso una copia dei dati: rileggo le impostazioni. */
-export function rereadSettings() {
-  bold = null;
-  listeners.forEach((l) => l());
-}
-
 /** true = tutto il testo delle righe in grassetto. */
 export function useBold(): boolean {
   return useSyncExternalStore(

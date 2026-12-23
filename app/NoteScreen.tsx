@@ -36,11 +36,9 @@ import { Toast } from '../components/Toast';
 import { currentMonth, monthEnd, monthOf, sameMonth, shiftMonth, todayIso } from '../lib/dates';
 import { fixedStartDate, spentDate, reparse, statusAfterEdit, statusForNew } from '../lib/entries';
 import { formatEuro, formatLineAmount, formatMonth, formatNumber, formatShortDate, monthName } from '../lib/format';
-import { restoreBackup } from '../db/backup';
 import { TourBubble } from '../components/TourBubble';
 import { lessonAtOpening, setTourTarget, startLesson, tourActive, tourDid } from '../lib/tour';
-import { rereadSettings } from '../lib/settings';
-import { cancelAllReminders, cancelReminder, onReminderOpened, resyncAll, syncReminder } from '../lib/notifications';
+import { cancelReminder, onReminderOpened, resyncAll, syncReminder } from '../lib/notifications';
 import { rawWithAmount } from '../lib/reminder';
 import { parseLine, type MonthRef, type ParsedLine } from '../lib/parser';
 import { byDate, clampGroup, clampSlot, dropGroup, dropLines, movingWith, withoutTag } from '../lib/reorder';
@@ -66,13 +64,7 @@ const NONE: ReadonlySet<number> = new Set();
 /** "2026-12" */
 const ymOfMonth = (m: MonthRef) => `${m.y}-${String(m.m).padStart(2, '0')}`;
 
-/** Quando rimetto una copia dei dati la nota riparte da capo, come se avessi riaperto l'app. */
 export default function NoteScreen() {
-  const [restored, setRestored] = useState(0);
-  return <Note key={restored} restored={restored > 0} onRestored={() => setRestored((n) => n + 1)} />;
-}
-
-function Note({ restored, onRestored }: { restored: boolean; onRestored: () => void }) {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
   const [month, setMonth] = useState<MonthRef>(currentMonth);
@@ -211,7 +203,6 @@ function Note({ restored, onRestored }: { restored: boolean; onRestored: () => v
   // ---- Tutorial: una lezione a ogni apertura, per le prime 4; chi ha già delle spese non lo vede ----
   const openLesson = (n: number) => startLesson(n, !listMonth(currentMonth()).some((l) => l.recurringId === null && !isBlank(l)));
   useEffect(() => {
-    if (restored) return;
     const opening = () => {
       if (tourActive()) return;
       const { lesson, save } = lessonAtOpening(getSetting('tour'), allLines().length > 0);
@@ -229,7 +220,7 @@ function Note({ restored, onRestored }: { restored: boolean; onRestored: () => v
       sub.remove();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [restored]);
+  }, []);
   // Punti che cambiano con la nota: la riga nuova, la prima voce che si può spostare, l'ultimo titolo
   useEffect(() => {
     setTourTarget('input', () => inputRef.current);
@@ -242,10 +233,6 @@ function Note({ restored, onRestored }: { restored: boolean; onRestored: () => v
       return h?.type === 'header' ? headRefs.current.get(h.tag) : null;
     });
   });
-
-  useEffect(() => {
-    if (restored) showToast({ message: 'Copia rimessa' });
-  }, [restored, showToast]);
 
   // All'apertura riallineo le notifiche di tutte le previste future.
   useEffect(() => {
@@ -2168,16 +2155,6 @@ function Note({ restored, onRestored }: { restored: boolean; onRestored: () => v
           setCalendarOpen(false);
           setMonth(currentMonth());
           openLesson(n);
-        }}
-        onReplace={(b) => {
-          try {
-            restoreBackup(b);
-          } catch {
-            return Alert.alert('Copia non rimessa', 'Il file è rovinato. Le tue spese sono rimaste come prima.');
-          }
-          cancelAllReminders().catch(() => {}); // quelli di prima; i nuovi si programmano alla ripartenza
-          rereadSettings();
-          onRestored();
         }}
         onPickLine={(l) => {
           // Risultato della ricerca: vado al suo mese e la riga si accende

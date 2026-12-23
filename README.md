@@ -32,7 +32,6 @@ Scrivi `palestra 35 il 5 ogni mese` e l'app capisce da sola importo, giorno e ri
 - **Annulla e ripeti**: due frecce in alto, fino a 30 passi. Le voci eliminate si recuperano per 30 giorni.
 - **Ricerca** in tutti i mesi insieme.
 - **Estratto conto in PDF**, del mese o dell'anno, da condividere.
-- **Copia dei dati**: tutto in un file, da rimettere anche su un altro telefono.
 - **Tema chiaro e scuro**, come quello del telefono.
 
 ## Come si scrive

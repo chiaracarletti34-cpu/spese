@@ -14,9 +14,7 @@ import type { Theme } from '../lib/theme';
 import { NO_DAY } from '../lib/recurring';
 import { searchLines } from '../lib/search';
 import { monthStatement, yearStatement, type StatementLine } from '../lib/statement';
-import type { Backup } from '../db/backup';
 import { leaveCalendar, tourDid, tourRef } from '../lib/tour';
-import { BackupView } from './BackupView';
 import { TourBubble } from './TourBubble';
 import { TutorialView } from './TutorialView';
 import { SearchResults } from './SearchResults';
@@ -40,8 +38,6 @@ interface Props {
   onPickLine: (l: Line) => void;
   /** Voce rimessa da "Eliminati di recente". */
   onRestore: (t: TrashItem) => void;
-  /** "Copia dei dati": sostituisce tutto. */
-  onReplace: (b: Backup) => void;
   /** "Tutorial": lezione da far ripartire nella nota. */
   onLesson: (n: number) => void;
   onClose: () => void;
@@ -49,11 +45,10 @@ interface Props {
 
 const ymOf = (m: MonthRef) => `${m.y}-${String(m.m).padStart(2, '0')}`;
 
-export function CalendarSheet({ visible, selected, current, summaries, rules, planned, theme, onPick, onPickLine, onRestore, onReplace, onLesson, onClose }: Props) {
+export function CalendarSheet({ visible, selected, current, summaries, rules, planned, theme, onPick, onPickLine, onRestore, onLesson, onClose }: Props) {
   const [dayView, setDayView] = useState<MonthRef | null>(null);
   const [yearView, setYearView] = useState<number | null>(null);
   const [trash, setTrash] = useState<TrashItem[] | null>(null); // null = non sto guardando gli eliminati
-  const [backup, setBackup] = useState(false); // sto guardando "Copia dei dati"
   const [tutorial, setTutorial] = useState(false); // sto guardando l'elenco delle lezioni
   const [query, setQuery] = useState('');
   useEffect(() => {
@@ -72,7 +67,6 @@ export function CalendarSheet({ visible, selected, current, summaries, rules, pl
       setYearView(null);
       setQuery('');
       setTrash(null);
-      setBackup(false);
       setTutorial(false);
     }
   }, [visible, selected]);
@@ -254,7 +248,6 @@ export function CalendarSheet({ visible, selected, current, summaries, rules, pl
             onPress={() => {
               setQuery('');
               setTrash(null);
-              setBackup(false);
               setTutorial(false);
               setYearView(null);
               setBalanceView(null);
@@ -269,7 +262,7 @@ export function CalendarSheet({ visible, selected, current, summaries, rules, pl
             <Text style={[styles.barBtn, styles.bold, { color: theme.orange }]}>Fine</Text>
           </Pressable>
         </View>
-        {trash === null && !backup && !tutorial && balanceView === null && yearView === null && (
+        {trash === null && !tutorial && balanceView === null && yearView === null && (
           <TextInput
             ref={tourRef('search')}
             style={[styles.search, { backgroundColor: theme.card, color: theme.text }]}
@@ -284,8 +277,6 @@ export function CalendarSheet({ visible, selected, current, summaries, rules, pl
         )}
         {tutorial ? (
           <TutorialView theme={theme} onBack={() => setTutorial(false)} onPick={onLesson} />
-        ) : backup ? (
-          <BackupView theme={theme} onBack={() => setBackup(false)} onReplace={onReplace} />
         ) : trash !== null ? (
           <TrashView items={trash} theme={theme} onBack={() => setTrash(null)} onRestore={onRestore} />
         ) : searching ? (
@@ -293,13 +284,10 @@ export function CalendarSheet({ visible, selected, current, summaries, rules, pl
         ) : (
           <View style={styles.flex} {...swipe}>{body}</View>
         )}
-        {trash === null && !backup && !tutorial && !searching && balanceView === null && yearView === null && (
+        {trash === null && !tutorial && !searching && balanceView === null && yearView === null && (
           <View style={styles.links}>
             <Pressable onPress={() => setTrash(listTrash())} hitSlop={4} style={styles.trash}>
               <Text style={[styles.trashText, { color: theme.secondary }]}>Eliminati di recente</Text>
-            </Pressable>
-            <Pressable onPress={() => setBackup(true)} hitSlop={4} style={styles.trash}>
-              <Text style={[styles.trashText, { color: theme.secondary }]}>Copia dei dati</Text>
             </Pressable>
             <Pressable onPress={() => setTutorial(true)} hitSlop={4} style={styles.trash}>
               <Text style={[styles.trashText, { color: theme.secondary }]}>Tutorial</Text>
