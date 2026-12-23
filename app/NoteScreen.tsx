@@ -1,6 +1,6 @@
 // L'unica schermata: una nota per mese. Scrivo, premo invio, la riga è salvata.
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
-import {
+import { Dimensions,
   Alert, AppState, FlatList, Keyboard, PanResponder, Platform,
   Pressable, StyleSheet, Text, TextInput, View,
 } from 'react-native';
@@ -9,7 +9,7 @@ import { StatusBar } from 'expo-status-bar';
 import * as Clipboard from 'expo-clipboard';
 import {
   createRecurring, plannedForCalendar, setPositions, removeRecurrence, setDate, plannedFromIds, type CalendarItem, settleFixed, deleteBalances, deleteLine, ensureRecurring, listRecurring, stopRecurring, updateRecurring,
-  type RecurringRule, getSetting, setSetting, getLine, getRuleReminder, plannedOfRule, upcomingPlanned, setCheckbox, settlePlanned, setLineReminder, setRuleReminder, getTagColors, hasBalance, insertBalance, setInForecast, setTagColor, insertBlank, setCounts, settleEstimates, renameTag, clearPosition, applyTagTitle, deleteTagTitle, getTagTitles, tagTitleDate, insertLine, setCreatedAt, listMonth, listMovements, monthSummaries, restoreLine, setExactAmount, setStatus,
+  type RecurringRule, getSetting, setSetting, getLine, getRuleReminder, plannedOfRule, upcomingPlanned, setCheckbox, settlePlanned, setLineReminder, setRuleReminder, getTagColors, hasBalance, insertBalance, setInForecast, setTagColor, insertBlank, setCounts, settleEstimates, renameTag, clearPosition, clearTag, applyTagTitle, deleteTagTitle, getTagTitles, tagTitleDate, insertLine, setCreatedAt, listMonth, listMovements, monthSummaries, restoreLine, setExactAmount, setStatus,
   updateLine, type Line, type MonthSummary, setLineStyle, setRuleSchedule, nextDateOfRule, hasDeletedAfter, ruleDay, takeDropped, twinsOf, snapshotRule, startRuleFrom,
 } from '../db';
 import { AccountSheet } from '../components/AccountSheet';
@@ -1138,6 +1138,66 @@ export default function NoteScreen() {
     notifyIfMoved(p.date, undoEdit(line));
   };
 
+  /** Con la tastiera aperta, la riga appena aperta non deve finirci sotto. */
+  const keepVisible = (id: number) =>
+    requestAnimationFrame(() =>
+      rowRefs.current.get(id)?.measureInWindow((_x, y, _w, h) => {
+        const over = y + h + 8 - (Dimensions.get('window').height - keyboardHeight - BAR_H);
+        if (keyboardHeight > 0 && over > 0) listRef.current?.scrollToOffset({ offset: scrollY.current + over, animated: true });
+      }));
+
+  /** Invio su una riga: la salvo e ne apro una vuota subito sotto, nella stessa categoria. */
+  const enterAfter = (row: Line, text: string) => {
+    endEdit(row, text);
+    const order = linesOf(shownNow());
+    const cur = order.find((l) => l.id === row.id);
+    // È diventata un titolo o una fissa, o è andata in un altro mese: continuo in fondo
+    if (!cur) return inputRef.current?.focus();
+    let at = order.indexOf(cur);
+    let tag = cur.tag;
+    if (cur.recurringId !== null) {
+      // Le fisse stanno tutte in alto: la riga nuova è la prima sotto di loro
+      at = order.filter((l) => l.recurringId !== null).length - 1;
+      tag = null;
+    } else if (tag && isBlank(cur)) {
+      // Riga saltata in fondo a una categoria: la categoria finisce lì
+      const same = order.filter((l) => l.tag === tag && l.recurringId === null);
+      if (same[same.length - 1].id === cur.id && same.some((l) => !isBlank(l))) {
+        clearTag(cur.id);
+        tag = null;
+      }
+    }
+    const id = insertBlank(parseLine('', new Date(), month).date, tag);
+    const ids = order.map((l) => l.id);
+    ids.splice(at + 1, 0, id);
+    setPositions(ids);
+    openTag.current = null;
+    setEditingId(id);
+    reload();
+    keepVisible(id);
+  };
+
+  /** Cancella su una riga vuota: sparisce (se era una voce, con "Annulla") e il cursore torna a quella sopra. */
+  const backspaceAt = (row: Line) => {
+    const order = linesOf(shownNow());
+    const above = order[order.findIndex((l) => l.id === row.id) - 1];
+    if (isBlank(row)) {
+      deleteLine(row.id);
+      reload();
+    } else remove(row);
+    setEditingId(above?.id ?? null);
+    if (above) keepVisible(above.id);
+  };
+
+  /** Cancella nella riga nuova in fondo, ancora vuota: il cursore torna all'ultima riga scritta. */
+  const backspaceAtBottom = () => {
+    const its = shownNow();
+    const last = its[its.length - 1];
+    if (last?.type !== 'line') return;
+    setEditingId(last.line.id);
+    keepVisible(last.line.id);
+  };
+
   /**
    * Vero se con questa data la fissa riparte, e i mesi dopo la seguono: la data è un'altra, oppure è la stessa ma la
    * fissa era ferma (↻ → Ferma), scritta due volte, o cancellata in un mese dopo (ricompare anche lì).
@@ -1390,6 +1450,8 @@ export default function NoteScreen() {
                 theme={theme}
                 onStartEdit={() => setEditingId(item.id)}
                 onEndEdit={(text) => endEdit(item, text)}
+                onEnter={(text) => enterAfter(item, text)}
+                onBackspaceEmpty={() => backspaceAt(item)}
                 onDelete={() => remove(item)}
                 onMarkDone={() => markDone(item)}
                 onAmountText={(text) => changeAmount(item, text)}
@@ -1439,8 +1501,11 @@ export default function NoteScreen() {
                   placeholderTextColor={theme.faint}
                   autoCorrect={false}
                   submitBehavior="submit"
-                  returnKeyType="done"
+                  returnKeyType={Platform.OS === 'ios' ? 'default' : 'done'}
                   onSubmitEditing={submit}
+                  onKeyPress={(e) => {
+                    if (e.nativeEvent.key === 'Backspace' && draft === '') backspaceAtBottom();
+                  }}
                 />
                 {/* Toccare lo spazio vuoto porta il cursore sulla riga nuova, come in Note. */}
                 <Pressable style={styles.tapArea} onPress={() => inputRef.current?.focus()} />

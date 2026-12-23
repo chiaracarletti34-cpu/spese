@@ -1,6 +1,6 @@
 // Una riga della nota.
 // Tocco sul testo = modifica. Swipe a sinistra = elimina. Pallino = segna fatta. Tocco su una stima = cifra vera.
-import { useEffect, useRef, useState, type ComponentRef } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ComponentRef } from 'react';
 import { Animated, PanResponder, Platform, Pressable, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
 import type { Line } from '../db';
 import { countedCents, countsOf } from '../lib/estimate';
@@ -47,6 +47,10 @@ interface Props {
   onOpenDate?: () => void;
   /** Stima "30-50": tocco sulla scritta sotto la riga aperta = la più alta, la più bassa, la media. */
   onCounts?: () => void;
+  /** Invio: salva la riga e ne apre una nuova subito sotto. */
+  onEnter: (text: string) => void;
+  /** Cancella con la riga vuota: la riga sparisce e si torna a quella sopra. */
+  onBackspaceEmpty: () => void;
   /** Data accanto alla riga in modifica: apre il calendario (testo attuale). */
   onEditDate?: (text: string) => void;
   /** Campanella accanto alla riga in modifica: avviso di questa spesa (testo attuale). */
@@ -104,6 +108,15 @@ export function LineRow(props: Props) {
   const [dateDraft, setDateDraft] = useState<string | null>(null);
   // Dopo un tocco su un pulsante di ricorrenza la modifica è già chiusa: il blur non deve salvare di nuovo.
   const handled = useRef(false);
+  // La modifica si apre anche senza toccare la riga (invio sopra, cancella sotto): si riparte dal testo salvato
+  const [wasEditing, setWasEditing] = useState(editing);
+  if (editing !== wasEditing) {
+    setWasEditing(editing);
+    if (editing) setDraft(line.raw);
+  }
+  useLayoutEffect(() => {
+    if (editing) handled.current = false;
+  }, [editing]);
 
   // Evidenziazione dalla notifica: compare subito e sfuma.
   const glow = useRef(new Animated.Value(0)).current;
@@ -179,8 +192,19 @@ export function LineRow(props: Props) {
         scrollEnabled={false}
         autoFocus
         autoCorrect={false}
-        submitBehavior="blurAndSubmit"
-        returnKeyType="done"
+        // Come in Note: la tastiera resta aperta e si passa alla riga sotto (o sopra, con cancella)
+        submitBehavior="submit"
+        returnKeyType={Platform.OS === 'ios' ? 'default' : 'done'}
+        onSubmitEditing={() => {
+          if (handled.current) return;
+          handled.current = true;
+          props.onEnter(draftRef.current);
+        }}
+        onKeyPress={(e) => {
+          if (e.nativeEvent.key !== 'Backspace' || draftRef.current !== '' || handled.current) return;
+          handled.current = true;
+          props.onBackspaceEmpty();
+        }}
         onBlur={() => {
           if (handled.current) return;
           onEndEdit(draft);

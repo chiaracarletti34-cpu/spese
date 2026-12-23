@@ -852,6 +852,11 @@ export function setPositions(ids: number[]) {
   });
 }
 
+/** La riga esce dalla categoria e resta dov'è. */
+export function clearTag(id: number) {
+  db.runSync('UPDATE lines SET tag = NULL WHERE id = ?', id);
+}
+
 /** La riga perde il posto scelto a mano (ha cambiato categoria): va in fondo al suo gruppo. */
 export function clearPosition(id: number) {
   db.runSync('UPDATE lines SET pos = NULL WHERE id = ?', id);

@@ -48,7 +48,9 @@ const run = async (f: () => void) => {
   });
 };
 /** Campo in fondo alla nota. */
-const bottom = () => inst().find((i) => i.props.submitBehavior === 'submit');
+const bottom = () => inst().filter((i) => i.props.submitBehavior === 'submit').pop();
+/** Campo della riga aperta (sta sopra a quello in fondo). */
+const row = () => inst().filter((i) => i.props.submitBehavior === 'submit').slice(0, -1)[0];
 const enter = async (...texts: string[]) => {
   for (const t of texts) {
     if (t) await run(() => bottom().props.onChangeText(t));
@@ -172,8 +174,8 @@ test('nome che c\'è già: diventano una categoria sola, e Annulla le divide', a
 test('una voce cambiata resta nella sua categoria', async () => {
   await enter('#regali 28-12', 'libro 12');
   await tap('libro');
-  await run(() => inst().find((i) => i.props.submitBehavior === 'blurAndSubmit').props.onChangeText('libro bello 15'));
-  await run(() => inst().find((i) => i.props.submitBehavior === 'blurAndSubmit').props.onBlur({}));
+  await run(() => row().props.onChangeText('libro bello 15'));
+  await run(() => row().props.onBlur({}));
   expect(note()).toEqual(['REGALI 28', 'libro bello (28)']);
 });
 
@@ -261,7 +263,7 @@ describe('stime: ogni riga conta la più alta, la più bassa o la media', () => 
     await enter('libri 30-50');
     await tap('libri');
     await tap('conto la');
-    const field = () => inst().find((i) => i.props.submitBehavior === 'blurAndSubmit');
+    const field = row;
     await run(() => field().props.onChangeText('libri usati 20-60'));
     await run(() => field().props.onBlur({}));
     expect(spent()).toBe(2000);
@@ -283,5 +285,122 @@ describe('stime: ogni riga conta la più alta, la più bassa o la media', () => 
     await enter('cena ~30', 'pizza 12');
     await tap('cena');
     expect(texts(root.container)).not.toContain('conto la');
+  });
+});
+
+describe('scrivere come in Note', () => {
+  const type = (t: string) => run(() => row().props.onChangeText(t));
+  const ret = () => run(() => row().props.onSubmitEditing({ nativeEvent: {} }));
+  const back = () => run(() => row().props.onKeyPress({ nativeEvent: { key: 'Backspace' } }));
+  const leave = () => run(() => row().props.onBlur({}));
+
+  test('invio apre una riga subito sotto, anche in mezzo alla nota', async () => {
+    await enter('pizza 12', 'cinema 9');
+    await tap('pizza');
+    await ret();
+    expect(note()).toEqual(['pizza', '', 'cinema']);
+    await type('gelato 3');
+    await ret();
+    await type('birra 5');
+    await leave();
+    expect(note()).toEqual(['pizza', 'gelato', 'birra', 'cinema']);
+    await enter('treno 20');
+    expect(note()).toEqual(['pizza', 'gelato', 'birra', 'cinema', 'treno']);
+  });
+
+  test('salva anche il testo della riga su cui ero', async () => {
+    await enter('pizza 12', 'cinema 9');
+    await tap('pizza');
+    await type('pizza grande 15');
+    await ret();
+    expect(note()).toEqual(['pizza grande', '', 'cinema']);
+    expect(db.listMonth(DIC)[0].amountCents).toBe(1500);
+  });
+
+  test('in una categoria la riga nuova ci entra, con la sua data', async () => {
+    await enter('#regali 28-12', 'libro 12', 'sciarpa 40');
+    await tap('libro');
+    await ret();
+    await type('tazza 8');
+    await leave();
+    expect(note()).toEqual(['REGALI 28', 'libro (28)', 'tazza (28)', 'sciarpa (28)']);
+  });
+
+  test('riga saltata in fondo alla categoria: da lì non è più in regali', async () => {
+    await enter('#regali', 'libro 12', 'sciarpa 40', '#casa', 'luce 30');
+    await tap('sciarpa');
+    await ret();
+    await ret();
+    await type('pizza 12');
+    await leave();
+    expect(note()).toEqual(['REGALI', 'libro', 'sciarpa', '', 'pizza', 'CASA', 'luce']);
+    expect(db.listMonth(DIC).find((l) => l.description === 'pizza')!.tag).toBeNull();
+  });
+
+  test('riga saltata in mezzo alla categoria: resta tutto dentro', async () => {
+    await enter('#regali', 'libro 12', 'sciarpa 40');
+    await tap('libro');
+    await ret();
+    await ret();
+    await type('tazza 8');
+    await leave();
+    expect(note()).toEqual(['REGALI', 'libro', '', 'tazza', 'sciarpa']);
+    expect(db.listMonth(DIC).find((l) => l.description === 'tazza')!.tag).toBe('regali');
+  });
+
+  test('cancella su una riga vuota la toglie e torna a quella sopra, con il suo testo', async () => {
+    await enter('pizza 12', 'cinema 9');
+    await tap('pizza');
+    await type('pizza 14');
+    await ret();
+    await back();
+    expect(note()).toEqual(['pizza', 'cinema']);
+    expect(row().props.children.map((c: any) => c.props.children).join('')).toBe('pizza 14');
+    await back(); // c'è del testo: cancella non toglie la riga
+    expect(note()).toEqual(['pizza', 'cinema']);
+    await type('pizza 16');
+    await ret();
+    expect(note()).toEqual(['pizza', '', 'cinema']);
+  });
+
+  test('una voce svuotata e cancellata si recupera con Annulla', async () => {
+    await enter('pizza 12', 'cinema 9');
+    await tap('cinema');
+    await type('');
+    await back();
+    expect(note()).toEqual(['pizza']);
+    await tap('Annulla');
+    expect(note()).toEqual(['pizza', 'cinema']);
+  });
+
+  test('dalla riga in fondo, vuota, cancella torna all\'ultima voce', async () => {
+    await enter('pizza 12', '');
+    await run(() => bottom().props.onKeyPress({ nativeEvent: { key: 'Backspace' } }));
+    await back();
+    expect(note()).toEqual(['pizza']);
+    expect(row()).toBeDefined();
+  });
+
+  test('invio su una fissa: la riga nuova è la prima sotto le fisse', async () => {
+    await enter('pizza 12', 'luce 40 ogni mese', 'gas 30 ogni mese');
+    await tap('luce');
+    await ret();
+    await type('gelato 3');
+    await leave();
+    expect(note().slice(2)).toEqual(['gelato', 'pizza']);
+  });
+
+  test('vale anche negli altri mesi', async () => {
+    await enter('pizza 12', 'viaggio 100 il 10/1/2027', 'hotel 50 il 12/1/2027');
+    await tap('›');
+    await tap('viaggio');
+    await ret();
+    await type('museo 15');
+    await ret();
+    await back();
+    await leave();
+    const names = db.listMonth({ y: 2027, m: 1 }).map((l) => l.description);
+    expect(names).toEqual(['viaggio', 'museo', 'hotel']);
+    expect(note()).toEqual(['pizza']);
   });
 });
