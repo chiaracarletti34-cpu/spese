@@ -31,9 +31,11 @@ jest.mock('../../lib/sharePdf', () => {
   const sent: string[][] = [];
   return { __sent: sent, sharePdf: async (html: string, name: string) => void sent.push([html, name]) };
 });
+jest.mock('expo-video', () => ({ useVideoPlayer: (_: unknown, setup: (p: any) => void) => { const p = { play: jest.fn() }; setup(p); return p; }, VideoView: require('react-native').View }));
 jest.mock('expo-status-bar', () => ({ StatusBar: () => null }));
 jest.mock('react-native-safe-area-context', () => ({
   SafeAreaView: require('react-native').View,
+  SafeAreaProvider: require('react-native').View,
   useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
 }));
 jest.mock('../../lib/notifications', () => ({
@@ -1043,6 +1045,18 @@ describe('tutorial guidato', () => {
     expect(see()).toContain('Questo è quanto ti resta');
     await tap('Ho capito');
     expect(see()).not.toContain('Questo è quanto');
+  });
+
+  test('in cima c\'è il video: si apre e Fine torna all\'elenco', async () => {
+    await tap('Dicembre');
+    await tap('Tutorial');
+    const shown = () => root.container.queryAll((i: any) => i.props?.nativeControls === true).length > 0;
+    expect(shown()).toBe(false);
+    await tap('Guarda il video');
+    expect(shown()).toBe(true);
+    await tap('Fine');
+    expect(shown()).toBe(false);
+    expect(see()).toContain('Scrivere una spesa');
   });
 
   test('nota vuota: prima fa scrivere una voce da spostare', async () => {

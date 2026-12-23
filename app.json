@@ -27,7 +27,8 @@
       "expo-sqlite",
       "expo-notifications",
       "@react-native-community/datetimepicker",
-      "expo-sharing"
+      "expo-sharing",
+      "expo-video"
     ],
     "extra": {
       "eas": {

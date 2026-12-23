@@ -1,11 +1,12 @@
 // Il mese nel calendario. In alto il mese e le uscite del mese; la griglia dei giorni con,
 // sotto il numero, l'importo del giorno (−46 / +30) e i pallini: blu fisse, arancione previste.
 // In fondo il bilancio di fine mese. Swipe a destra/sinistra = mese prima/dopo. Tocco su un giorno = nota.
+import { useEffect, useRef, type ComponentRef } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { formatNumber, monthName } from '../lib/format';
 import type { MonthRef } from '../lib/parser';
 import type { Theme } from '../lib/theme';
-import { tourRef } from '../lib/tour';
+import { tourRef, useTour } from '../lib/tour';
 import { useSwipeMonth } from '../lib/useSwipeMonth';
 
 /** amountCents: spesa positiva, entrata negativa. */
@@ -66,10 +67,17 @@ export function MonthDays({ month, today, items, totalOut, totalApprox, onOpenBa
 
 
   const colorOf = (it: DayItem) => (it.amountCents < 0 ? theme.green : it.fixed ? theme.accent : theme.orange);
+  // Il tutorial indica il bilancio, che sta in fondo: lo porto in vista
+  const list = useRef<ComponentRef<typeof ScrollView>>(null);
+  const toBalance = useTour()?.step.target === 'balance';
+  useEffect(() => {
+    if (toBalance) list.current?.scrollToEnd({ animated: true });
+  }, [toBalance]);
+
   const isToday = (d: number) => today.y === month.y && today.m === month.m && today.d === d;
 
   return (
-    <ScrollView contentContainerStyle={styles.content}>
+    <ScrollView ref={list} contentContainerStyle={styles.content}>
       <View {...swipe}>
         <Pressable onPress={onBack} hitSlop={12} style={styles.back}>
           <Text style={[styles.backText, { color: theme.orange }]}>{backLabel}</Text>
