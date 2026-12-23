@@ -404,3 +404,94 @@ describe('scrivere come in Note', () => {
     expect(note()).toEqual(['pizza']);
   });
 });
+
+describe('trascinare una riga', () => {
+  const H = 50;
+  const ym = (m: typeof DIC) => `${m.y}-${String(m.m).padStart(2, '0')}`;
+  /** Righe e titoli come si vedono, uno sotto l'altro. */
+  const shown = (m: typeof DIC) => groupLines(db.listMonth(m), new Set(), {}, db.getTagTitles(ym(m))).filter((i) => i.type !== 'fixedHeader');
+  const wrap = () => root.container.queryAll((i: any) => typeof i.props?.onTouchCancel === 'function')[0] as any;
+
+  /** Nei test non c'è un vero schermo: do io le misure, ogni riga alta 50. */
+  const layout = (m: typeof DIC) => {
+    const its = shown(m);
+    for (const v of root.container.queryAll((i: any) => i.type === 'View') as any[]) {
+      const inst = v.unstable_fiber?.return?.stateNode;
+      if (!inst || !('measureInWindow' in inst)) continue;
+      const kid: any = [inst.props.children].flat().find((c: any) => c?.props?.line || c?.props?.tag);
+      const at = its.findIndex((i) => (i.type === 'line' ? i.line.id === kid?.props.line?.id : i.type === 'header' && !!kid && !kid.props.line && i.tag === kid.props.tag));
+      inst.measureInWindow = (cb: any) => (at < 0 ? cb(0, 100, 400, 2000) : cb(0, 100 + at * H, 400, H));
+    }
+    return (name: string) => 100 + H / 2 + H * its.findIndex((i) =>
+      (i.type === 'header' ? tagLabel(i.tag).toUpperCase() === name : i.type === 'line' && (i.line.description === name)));
+  };
+
+  /** Tiene premuta la riga "name" e la lascia subito sotto "under" (null = in cima). */
+  const dragTo = async (name: string, under: string | null, m = DIC) => {
+    const mid = layout(m);
+    const y = mid(name);
+    const hit = (root.container.queryAll((i: any) => typeof i.props?.onClick === 'function' && texts(i).startsWith(name)) as any[])[0];
+    await act(async () => {
+      hit.props.onResponderGrant({ persist() {}, nativeEvent: { pageX: 50, pageY: y }, currentTarget: null });
+      jest.advanceTimersByTime(600);
+    });
+    await run(() => {});
+    await run(() => wrap().props.onResponderMove({ nativeEvent: { pageY: under === null ? 101 : mid(under) + 5 } }));
+    await run(() => wrap().props.onResponderRelease({ nativeEvent: {} }));
+  };
+
+  test('cambia l\'ordine, in su e in giù', async () => {
+    await enter('pizza 12', 'cinema 9', 'treno 20');
+    await dragTo('pizza', 'cinema');
+    expect(note()).toEqual(['cinema', 'pizza', 'treno']);
+    await dragTo('treno', null);
+    expect(note()).toEqual(['treno', 'cinema', 'pizza']);
+    await dragTo('cinema', 'cinema');
+    expect(note()).toEqual(['treno', 'cinema', 'pizza']);
+  });
+
+  test('in un\'altra categoria: ne prende il nome e la data, e Annulla la rimette', async () => {
+    await enter('pizza 12', '#regali 28-12', 'libro 12', 'sciarpa 40');
+    const before = db.listMonth(DIC);
+    await dragTo('pizza', 'libro');
+    expect(note()).toEqual(['REGALI 28', 'libro (28)', 'pizza (28)', 'sciarpa (28)']);
+    expect(texts(root.container)).toContain('Spostata in Regali, per il 28/12');
+    await tap('Annulla');
+    expect(db.listMonth(DIC)).toEqual(before);
+    // subito sotto il titolo
+    await dragTo('pizza', 'REGALI');
+    expect(note()).toEqual(['REGALI 28', 'pizza (28)', 'libro (28)', 'sciarpa (28)']);
+  });
+
+  test('fuori dalla categoria: torna libera, anche se avevo scritto il #', async () => {
+    await enter('pizza 12', 'libro 12 #regali', 'sciarpa 40');
+    await dragTo('libro', 'pizza');
+    expect(note()).toEqual(['pizza', 'libro', 'REGALI', 'sciarpa']);
+    const l = db.listMonth(DIC).find((x) => x.description === 'libro')!;
+    expect([l.tag, l.raw]).toEqual([null, 'libro 12']);
+    // e se poi la modifico non torna dentro
+    await tap('libro');
+    await run(() => row().props.onChangeText('libro 15'));
+    await run(() => row().props.onBlur({}));
+    expect(note()).toEqual(['pizza', 'libro', 'REGALI', 'sciarpa']);
+  });
+
+  test('le fisse restano in alto', async () => {
+    await enter('luce 40 ogni mese', 'gas 30 ogni mese', 'pizza 12', 'cinema 9');
+    await dragTo('cinema', null);
+    expect(note()).toEqual(['luce', 'gas', 'cinema', 'pizza']);
+    await dragTo('luce', 'pizza');
+    expect(note()).toEqual(['gas', 'luce', 'cinema', 'pizza']);
+  });
+
+  test('vale anche negli altri mesi, e le frecce non ci sono più', async () => {
+    await enter('viaggio 100 il 10/1/2027', 'hotel 50 il 12/1/2027');
+    await tap('›');
+    await dragTo('hotel', null, { y: 2027, m: 1 });
+    expect(db.listMonth({ y: 2027, m: 1 }).map((l) => l.description)).toEqual(['hotel', 'viaggio']);
+    await tap('Seleziona');
+    await tap('hotel');
+    expect(texts(root.container)).toContain('1 selezionata');
+    expect(texts(root.container)).not.toMatch(/[↑↓]/);
+  });
+});

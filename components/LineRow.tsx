@@ -33,8 +33,8 @@ interface Props {
   /** Selezione di più righe: attiva (tocco = seleziona) e se questa riga è selezionata. */
   selecting?: boolean;
   selected?: boolean;
-  /** Pressione lunga: entro in selezione partendo da questa riga. */
-  onLongPress?: () => void;
+  /** Pressione lunga: sollevo la riga per trascinarla (o, in "Seleziona", seleziono trascinando). */
+  onLongPress?: (pageY: number) => void;
   onToggleSelect?: () => void;
   onToggleExcluded: () => void;
   /** Ho incollato più righe mentre modificavo questa: la prima la sostituisce, le altre diventano righe nuove. */
@@ -273,7 +273,7 @@ export function LineRow(props: Props) {
           setDraft(line.raw);
           onStartEdit();
         }}
-        onLongPress={props.onLongPress}
+        onLongPress={(e) => props.onLongPress?.(e.nativeEvent.pageY)}
         delayLongPress={350}
       >
         {props.selecting && (

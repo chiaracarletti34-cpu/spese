@@ -1,14 +1,14 @@
 // L'unica schermata: una nota per mese. Scrivo, premo invio, la riga è salvata.
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
-import { Dimensions,
-  Alert, AppState, FlatList, Keyboard, PanResponder, Platform,
+import {
+  Alert, Animated, AppState, Dimensions, FlatList, Keyboard, PanResponder, Platform,
   Pressable, StyleSheet, Text, TextInput, View,
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
 import * as Clipboard from 'expo-clipboard';
 import {
-  createRecurring, plannedForCalendar, setPositions, removeRecurrence, setDate, plannedFromIds, type CalendarItem, settleFixed, deleteBalances, deleteLine, ensureRecurring, listRecurring, stopRecurring, updateRecurring,
+  createRecurring, plannedForCalendar, setPositions, removeRecurrence, setDate, plannedFromIds, type CalendarItem, settleFixed, deleteBalances, deleteLine, moveLine, ensureRecurring, listRecurring, stopRecurring, updateRecurring,
   type RecurringRule, getSetting, setSetting, getLine, getRuleReminder, plannedOfRule, upcomingPlanned, setCheckbox, settlePlanned, setLineReminder, setRuleReminder, getTagColors, hasBalance, insertBalance, setInForecast, setTagColor, insertBlank, setCounts, settleEstimates, renameTag, clearPosition, clearTag, applyTagTitle, deleteTagTitle, getTagTitles, tagTitleDate, insertLine, setCreatedAt, listMonth, listMovements, monthSummaries, restoreLine, setExactAmount, setStatus,
   updateLine, type Line, type MonthSummary, setLineStyle, setRuleSchedule, nextDateOfRule, hasDeletedAfter, ruleDay, takeDropped, twinsOf, snapshotRule, startRuleFrom,
 } from '../db';
@@ -35,10 +35,11 @@ import { MonthHeader, type MonthPosition } from '../components/MonthHeader';
 import { Toast } from '../components/Toast';
 import { currentMonth, monthEnd, monthOf, sameMonth, shiftMonth, todayIso } from '../lib/dates';
 import { fixedStartDate, spentDate, reparse, statusAfterEdit, statusForNew } from '../lib/entries';
-import { formatEuro, formatMonth, formatNumber, formatShortDate, monthName } from '../lib/format';
+import { formatEuro, formatLineAmount, formatMonth, formatNumber, formatShortDate, monthName } from '../lib/format';
 import { cancelReminder, onReminderOpened, resyncAll, syncReminder } from '../lib/notifications';
 import { rawWithAmount } from '../lib/reminder';
 import { parseLine, type MonthRef, type ParsedLine } from '../lib/parser';
+import { clampSlot, dropLine, withoutTag } from '../lib/reorder';
 import { hasLineBreak, splitPasted } from '../lib/paste';
 import { monthTotals } from '../lib/totals';
 import { textStyleFor, type StyleKey } from '../lib/textStyle';
@@ -404,11 +405,11 @@ export default function NoteScreen() {
   }), []);
 
   // ---------- Selezione di più righe ----------
-  // null = non sto selezionando; altrimenti gli id selezionati (si entra tenendo premuta una riga)
+  // null = non sto selezionando; altrimenti gli id selezionati (si entra con "Seleziona")
   const [selection, setSelection] = useState<ReadonlySet<number> | null>(null);
   const selectedLines = useMemo(() => (selection ? lines.filter((l) => selection.has(l.id)) : []), [selection, lines]);
 
-  // ---- Selezione trascinando: pressione lunga su una riga e, senza staccare il dito, su o giù. ----
+  // ---- Selezione trascinando (dopo "Seleziona"): pressione lunga su una riga e, senza staccare il dito, su o giù. ----
   const rowRefs = useRef(new Map<number, ComponentRef<typeof View>>());
   const listWrap = useRef<ComponentRef<typeof View>>(null);
   const scrollY = useRef(0);
@@ -477,6 +478,114 @@ export default function NoteScreen() {
     if (!drag.current.active) return;
     drag.current.active = false;
     setScrollOn(true);
+  };
+
+  // ---- Trascinare una riga: pressione lunga, si solleva e la porto dove voglio, anche in un'altra categoria. ----
+  const keyOf = (it: ListItem<Line>) => (it.type === 'line' ? String(it.line.id) : it.type === 'header' ? `#${it.tag}` : '↻fisse');
+  const headRefs = useRef(new Map<string, ComponentRef<typeof View>>());
+  const [lifted, setLifted] = useState<{ line: Line } | null>(null);
+  const [dropAfter, setDropAfter] = useState<number | null>(null); // indice in listData; null = resta dov'è
+  const ghostY = useRef(new Animated.Value(0)).current;
+  const lift = useRef({
+    active: false, moved: false, id: 0, y: 0, h: 44, scrollAt: 0, after: null as number | null,
+    pos: new Map<string, { y: number; h: number }>(), timer: undefined as ReturnType<typeof setInterval> | undefined,
+  });
+  useEffect(() => () => clearInterval(lift.current.timer), []);
+
+  const startLift = (line: Line, pageY: number) => {
+    // Se stavo scrivendo in un'altra riga, prima la salvo
+    const open = editingLineNow();
+    const text = activeInput.current?.getText?.();
+    if (open && text !== undefined) endEdit(open, text);
+    setEditingId(null);
+    Keyboard.dismiss();
+    const d = lift.current;
+    Object.assign(d, { active: true, moved: false, id: line.id, y: pageY, h: 44, after: null, pos: new Map() });
+    setScrollOn(false);
+    setLifted({ line });
+    setDropAfter(null);
+    requestAnimationFrame(() => {
+      if (!d.active) return;
+      d.scrollAt = scrollY.current;
+      listWrap.current?.measureInWindow((_x, y, _w, h) => {
+        listBox.current = { top: y, bottom: y + h };
+        ghostY.setValue(d.y - y - d.h / 2);
+      });
+      for (const [id, v] of rowRefs.current) v.measureInWindow((_x, y, _w, h) => d.pos.set(String(id), { y, h }));
+      for (const [tag, v] of headRefs.current) v.measureInWindow((_x, y, _w, h) => d.pos.set(`#${tag}`, { y, h }));
+    });
+    clearInterval(d.timer);
+    // Col dito fermo vicino al bordo la nota continua a scorrere
+    d.timer = setInterval(() => liftTo.current(d.y), 30);
+  };
+
+  const moveLift = (pageY: number) => {
+    const d = lift.current;
+    if (!d.active || d.pos.size === 0) return;
+    d.moved ||= Math.abs(pageY - d.y) > 4;
+    if (!d.moved) return; // tenuta premuta e basta
+    d.y = pageY;
+    const box = listBox.current;
+    ghostY.setValue(pageY - box.top - d.h / 2);
+    if (pageY > box.bottom - 60) listRef.current?.scrollToOffset({ offset: scrollY.current + 8, animated: false });
+    else if (pageY < box.top + 40 && scrollY.current > 0) listRef.current?.scrollToOffset({ offset: Math.max(0, scrollY.current - 8), animated: false });
+    const shift = scrollY.current - d.scrollAt;
+    let after = -1;
+    listData.forEach((it, i) => {
+      const p = d.pos.get(keyOf(it));
+      if (p && p.y - shift + p.h / 2 < pageY) after = i;
+    });
+    // Dito ancora sulla sua riga: non si sposta
+    const own = d.pos.get(String(d.id));
+    const still = own && pageY >= own.y - shift && pageY <= own.y - shift + own.h;
+    const next = still ? null : clampSlot(listData, d.id, after);
+    if (next === d.after) return;
+    d.after = next;
+    setDropAfter(next);
+  };
+  const liftTo = useRef(moveLift);
+  liftTo.current = moveLift;
+
+  const endLift = (drop: boolean) => {
+    const d = lift.current;
+    if (!d.active) return;
+    d.active = false;
+    clearInterval(d.timer);
+    setScrollOn(true);
+    setLifted(null);
+    setDropAfter(null);
+    const line = lines.find((l) => l.id === d.id);
+    const to = drop && line && d.after !== null ? dropLine(listData, d.id, d.after) : null;
+    if (!line || !to) return;
+    const changed = to.tag !== line.tag;
+    let next = { raw: line.raw, tag: to.tag, date: line.date, status: line.status };
+    if (changed) {
+      next.raw = withoutTag(line.raw, line.tag);
+      // Come quando cambio categoria scrivendo: se il giorno non l'ho scelto io, segue il titolo nuovo
+      const ym = ymOfMonth(month);
+      const today = todayIso();
+      const old = tagTitleDate(ym, line.tag, today);
+      if ((line.kind === 'expense' || line.kind === 'income') && followsTitle(line, old)) {
+        const date = tagTitleDate(ym, to.tag, today) ?? (old && line.date === old ? parseLine('', new Date(), month).date : line.date);
+        if (date !== line.date) next = { ...next, date, status: statusForNew({ ...reparse(line, line.raw), date }, today) };
+      }
+    }
+    const undo = moveLine(line, next, to.ids);
+    openTag.current = null;
+    reload();
+    sync(line.id);
+    if (!changed || isBlank(line)) return;
+    const where = to.tag ? `Spostata in ${tagLabel(to.tag)}` : 'Fuori dalla categoria';
+    showToast({
+      message: next.date !== line.date && next.status === 'planned' ? `${where}, per il ${formatShortDate(next.date)}` : where,
+      actionLabel: 'Annulla',
+      onAction: () => {
+        undo();
+        reload();
+        sync(line.id);
+        setToast(null);
+      },
+    });
   };
 
   // ---- Stile del testo (barra sopra la tastiera) ----
@@ -777,25 +886,6 @@ export default function NoteScreen() {
     setSelection(null);
     reload();
     showToast({ message: allOff ? 'Di nuovo contate' : 'Non contate: restano nella nota ma fuori dai totali' });
-  };
-
-  /**
-   * Sposta la riga selezionata su o giù, dentro il suo gruppo (fisse, righe libere, #titolo).
-   * Da quel momento il mese tiene l'ordine scelto a mano; le righe nuove vanno in fondo.
-   */
-  const moveSelected = (dir: -1 | 1) => {
-    if (!selection || selection.size !== 1) return;
-    const id = [...selection][0];
-    const order = items.filter((it) => it.type === 'line').map((it) => (it as { line: Line }).line);
-    const i = order.findIndex((l) => l.id === id);
-    const j = i + dir;
-    if (i < 0 || j < 0 || j >= order.length) return;
-    const a = order[i], b = order[j];
-    const sameGroup = (a.recurringId !== null) === (b.recurringId !== null) && (a.recurringId !== null || a.tag === b.tag);
-    if (!sameGroup) return;
-    [order[i], order[j]] = [order[j], order[i]];
-    setPositions(order.map((l) => l.id));
-    reload();
   };
 
   /** Copia il testo delle righe selezionate, una per riga (si può incollare in Note o di nuovo qui). */
@@ -1371,14 +1461,29 @@ export default function NoteScreen() {
           <View
             ref={listWrap}
             style={styles.flex}
-            // Durante la selezione trascinando prendo io il dito (niente scroll, niente swipe)
-            onMoveShouldSetResponderCapture={() => drag.current.active}
-            onResponderTerminationRequest={() => !drag.current.active}
-            onResponderMove={(e) => moveDrag(e.nativeEvent.pageY)}
-            onResponderRelease={endDrag}
-            onResponderTerminate={endDrag}
-            onTouchEnd={endDrag}
-            onTouchCancel={endDrag}
+            // Mentre trascino (una riga, o la selezione) prendo io il dito: niente scroll, niente swipe
+            onMoveShouldSetResponderCapture={() => drag.current.active || lift.current.active}
+            onResponderTerminationRequest={() => !drag.current.active && !lift.current.active}
+            onResponderMove={(e) => {
+              moveDrag(e.nativeEvent.pageY);
+              moveLift(e.nativeEvent.pageY);
+            }}
+            onResponderRelease={() => {
+              endDrag();
+              endLift(true);
+            }}
+            onResponderTerminate={() => {
+              endDrag();
+              endLift(false);
+            }}
+            onTouchEnd={() => {
+              endDrag();
+              endLift(true);
+            }}
+            onTouchCancel={() => {
+              endDrag();
+              endLift(false);
+            }}
           >
           <FlatList
             ref={listRef}
@@ -1387,7 +1492,7 @@ export default function NoteScreen() {
             onScroll={(e) => (scrollY.current = e.nativeEvent.contentOffset.y)}
             scrollEventThrottle={16}
             initialNumToRender={60}
-            keyExtractor={(it) => (it.type === 'line' ? String(it.line.id) : it.type === 'header' ? `#${it.tag}` : '↻fisse')}
+            keyExtractor={keyOf}
             keyboardShouldPersistTaps="handled"
             keyboardDismissMode="on-drag"
             automaticallyAdjustKeyboardInsets
@@ -1396,10 +1501,21 @@ export default function NoteScreen() {
             onScrollToIndexFailed={({ index, averageItemLength }) =>
               listRef.current?.scrollToOffset({ offset: index * averageItemLength, animated: true })
             }
-            renderItem={({ item: it }) => {
+            renderItem={({ item: it, index }) => {
+              // Riga sottile dove andrà la voce che sto trascinando
+              const mark = lifted && (dropAfter === index || (dropAfter === -1 && index === 0))
+                ? <View pointerEvents="none" style={[styles.dropMark, dropAfter === -1 ? { top: 0 } : { bottom: 0 }, { backgroundColor: theme.accent }]} />
+                : null;
               if (it.type === 'fixedHeader') return null;
               if (it.type === 'header') {
                 return (
+                  <View
+                    collapsable={false}
+                    ref={(r) => {
+                      if (r) headRefs.current.set(it.tag, r);
+                      else headRefs.current.delete(it.tag);
+                    }}
+                  >
                   <GroupHeader
                     tag={it.tag}
                     total={it.total}
@@ -1415,12 +1531,15 @@ export default function NoteScreen() {
                     onSave={(text, c) => editTitle(it.tag, text, c, it.color)}
                     onFocus={() => (activeInput.current = null)}
                   />
+                  {mark}
+                  </View>
                 );
               }
               const item = it.line;
               return (
               <View
                 collapsable={false}
+                style={lifted?.line.id === item.id && styles.liftedRow}
                 ref={(r) => {
                   if (r) rowRefs.current.set(item.id, r);
                   else rowRefs.current.delete(item.id);
@@ -1465,7 +1584,7 @@ export default function NoteScreen() {
                 noDate={item.recurringId !== null && noDayRules.has(item.recurringId)}
                 selecting={selection !== null}
                 selected={selection?.has(item.id) ?? false}
-                onLongPress={() => startDrag(item.id)}
+                onLongPress={(y) => (selection !== null ? startDrag(item.id) : startLift(item, y))}
                 onToggleSelect={() => toggleSelect(item.id)}
                 onToggleExcluded={() => {}}
                 onOpenRepeat={(text, y) => startRepeat(item, text, y)}
@@ -1480,6 +1599,7 @@ export default function NoteScreen() {
                   if (rest.length) showToast({ message: `Aggiunte ${rest.length + 1} righe` });
                 }}
               />
+              {mark}
               </View>
               );
             }}
@@ -1512,6 +1632,19 @@ export default function NoteScreen() {
               </>
             }
           />
+          {lifted && (
+            // La riga sollevata, sotto il dito
+            <Animated.View pointerEvents="none" style={[styles.ghost, { backgroundColor: theme.card, transform: [{ translateY: ghostY }] }]}>
+              <Text style={[styles.ghostText, { color: theme.text, fontWeight: theme.weight }]} numberOfLines={1}>
+                {lifted.line.kind === 'note' && lifted.line.recurringId === null ? stripMarks(lifted.line.raw) : lifted.line.description}
+              </Text>
+              {lifted.line.amountCents !== null && (
+                <Text style={[styles.ghostAmount, { color: theme.text, fontWeight: theme.weight }]}>
+                  {formatLineAmount(lifted.line.kind, lifted.line.amountCents, lifted.line.isEstimate, lifted.line.rangeCents)}
+                </Text>
+              )}
+            </Animated.View>
+          )}
           </View>
         </View>
         {selection !== null && (
@@ -1521,23 +1654,12 @@ export default function NoteScreen() {
                 {selection.size === 0 ? 'Tocca le righe' : selection.size === 1 ? '1 selezionata' : `${selection.size} selezionate`}
               </Text>
               <View style={styles.selActions}>
-                {selection.size === 1 ? (
-                  <>
-                    <Pressable onPress={() => moveSelected(-1)} hitSlop={8}>
-                      <Text style={[styles.selAction, styles.selArrow, { color: theme.toastText }]}>↑</Text>
-                    </Pressable>
-                    <Pressable onPress={() => moveSelected(1)} hitSlop={8}>
-                      <Text style={[styles.selAction, styles.selArrow, { color: theme.toastText }]}>↓</Text>
-                    </Pressable>
-                  </>
-                ) : (
-                  <Pressable
-                    onPress={() => setSelection(selection.size === lines.length ? new Set() : new Set(lines.map((l) => l.id)))}
-                    hitSlop={8}
-                  >
-                    <Text style={[styles.selAction, { color: theme.toastText }]}>{selection.size === lines.length && lines.length ? 'Nessuna' : 'Tutte'}</Text>
-                  </Pressable>
-                )}
+                <Pressable
+                  onPress={() => setSelection(selection.size === lines.length ? new Set() : new Set(lines.map((l) => l.id)))}
+                  hitSlop={8}
+                >
+                  <Text style={[styles.selAction, { color: theme.toastText }]}>{selection.size === lines.length && lines.length ? 'Nessuna' : 'Tutte'}</Text>
+                </Pressable>
                 <Pressable onPress={copySelected} hitSlop={8} disabled={!selection.size}>
                   <Text style={[styles.selAction, { color: selection.size ? theme.toastText : theme.faint }]}>Copia</Text>
                 </Pressable>
@@ -1778,10 +1900,18 @@ const styles = StyleSheet.create({
   selActions: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   selAction: { fontSize: 15, fontWeight: '600' },
   selDone: { fontWeight: '700' },
-  selArrow: { fontSize: 20, paddingHorizontal: 4 },
   fixedHead: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 20, paddingTop: 6, paddingBottom: 4 },
   fixedTitle: { flex: 1, fontSize: 15, fontWeight: '700', letterSpacing: 0.6 },
   fixedTotal: { fontSize: 15, fontVariant: ['tabular-nums'] },
+  liftedRow: { opacity: 0.25 },
+  dropMark: { position: 'absolute', left: 20, right: 20, height: 2, borderRadius: 1 },
+  ghost: {
+    position: 'absolute', left: 12, right: 12, minHeight: 44, top: 0, paddingHorizontal: 12, borderRadius: 10,
+    flexDirection: 'row', alignItems: 'center', gap: 12,
+    shadowColor: '#000', shadowOpacity: 0.2, shadowRadius: 10, shadowOffset: { width: 0, height: 4 }, elevation: 8,
+  },
+  ghostText: { flex: 1, fontSize: 17 },
+  ghostAmount: { fontSize: 17, fontVariant: ['tabular-nums'] },
   toastWrap: { position: 'absolute', left: 0, right: 0 },
   fmtFloat: { position: 'absolute', left: 0, right: 0, height: BAR_H },
   fmtBar: { flexDirection: 'row', alignItems: 'center', gap: 2, paddingHorizontal: 10, paddingVertical: 6, borderTopWidth: StyleSheet.hairlineWidth },

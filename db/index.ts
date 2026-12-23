@@ -852,6 +852,19 @@ export function setPositions(ids: number[]) {
   });
 }
 
+/** Riga trascinata: nuovo ordine del mese, categoria e data. Restituisce come annullare. */
+export function moveLine(l: Line, to: { raw: string; tag: string | null; date: string; status: Status }, ids: number[]): () => void {
+  const was = ids.map((id) => ({ id, pos: db.getFirstSync<{ pos: number | null }>('SELECT pos FROM lines WHERE id = ?', id)?.pos ?? null }));
+  const put = (x: { raw: string; tag: string | null; date: string; status: Status }) =>
+    db.runSync('UPDATE lines SET raw = ?, tag = ?, date = ?, status = ? WHERE id = ?', x.raw, x.tag, x.date, x.status, l.id);
+  put(to);
+  setPositions(ids);
+  return () => {
+    put(l);
+    for (const w of was) db.runSync('UPDATE lines SET pos = ? WHERE id = ?', w.pos, w.id);
+  };
+}
+
 /** La riga esce dalla categoria e resta dov'è. */
 export function clearTag(id: number) {
   db.runSync('UPDATE lines SET tag = NULL WHERE id = ?', id);
