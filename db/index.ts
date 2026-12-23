@@ -852,15 +852,18 @@ export function setPositions(ids: number[]) {
   });
 }
 
-/** Riga trascinata: nuovo ordine del mese, categoria e data. Restituisce come annullare. */
-export function moveLine(l: Line, to: { raw: string; tag: string | null; date: string; status: Status }, ids: number[]): () => void {
+type Place = Pick<Line, 'id' | 'raw' | 'tag' | 'date' | 'status'>;
+
+/** Righe trascinate ("from" com'erano, "to" come diventano): nuovo ordine del mese, categoria e data. Restituisce come annullare. */
+export function moveLines(from: Place[], to: Place[], ids: number[]): () => void {
   const was = ids.map((id) => ({ id, pos: db.getFirstSync<{ pos: number | null }>('SELECT pos FROM lines WHERE id = ?', id)?.pos ?? null }));
-  const put = (x: { raw: string; tag: string | null; date: string; status: Status }) =>
-    db.runSync('UPDATE lines SET raw = ?, tag = ?, date = ?, status = ? WHERE id = ?', x.raw, x.tag, x.date, x.status, l.id);
+  const put = (ls: Place[]) => db.withTransactionSync(() => {
+    for (const x of ls) db.runSync('UPDATE lines SET raw = ?, tag = ?, date = ?, status = ? WHERE id = ?', x.raw, x.tag, x.date, x.status, x.id);
+  });
   put(to);
   setPositions(ids);
   return () => {
-    put(l);
+    put(from);
     for (const w of was) db.runSync('UPDATE lines SET pos = ? WHERE id = ?', w.pos, w.id);
   };
 }

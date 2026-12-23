@@ -20,9 +20,13 @@ interface Props {
   onOpenDate: () => void;
   /** Solo se non ha voci: swipe a sinistra per toglierla. */
   onDelete?: () => void;
+  /** "Seleziona" attivo: tocco = scelgo (o lascio) tutta la categoria. */
+  selecting?: boolean;
+  selected?: boolean;
+  onToggleSelect?: () => void;
 }
 
-export function GroupHeader({ tag, total, approx, color, theme, onSave, onFocus, date, onOpenDate, onDelete }: Props) {
+export function GroupHeader({ tag, total, approx, color, theme, onSave, onFocus, date, onOpenDate, onDelete, selecting, selected, onToggleSelect }: Props) {
   // Testo in modifica; null = non sto modificando
   const [draft, setDraft] = useState<string | null>(null);
   const start = `${tagLabel(tag)}${date ? ` ${formatShortDate(date)}` : ''}`;
@@ -66,8 +70,14 @@ export function GroupHeader({ tag, total, approx, color, theme, onSave, onFocus,
 
   return (
     <Animated.View style={{ transform: [{ translateX: x }] }} {...pan.panHandlers}>
-      <Pressable onPress={open} disabled={draft !== null} style={styles.head}>
-        <View style={[styles.dot, { backgroundColor: color }]} />
+      <Pressable onPress={selecting ? onToggleSelect : open} disabled={draft !== null} style={styles.head}>
+        {selecting ? (
+          <View style={[styles.selCircle, { borderColor: selected ? theme.accent : theme.faint }, selected && { backgroundColor: theme.accent }]}>
+            {selected && <Text style={styles.selTick}>✓</Text>}
+          </View>
+        ) : (
+          <View style={[styles.dot, { backgroundColor: color }]} />
+        )}
         {draft === null ? (
           <Text style={[styles.title, { color }]}>{tagLabel(tag)}</Text>
         ) : (
@@ -84,7 +94,7 @@ export function GroupHeader({ tag, total, approx, color, theme, onSave, onFocus,
           />
         )}
         {date && draft === null && (
-          <Pressable onPress={onOpenDate} hitSlop={10}>
+          <Pressable onPress={onOpenDate} hitSlop={10} disabled={selecting}>
             <Text style={[styles.date, { color: theme.orange }]}>{formatShortDate(date)}</Text>
           </Pressable>
         )}
@@ -112,6 +122,8 @@ export function GroupHeader({ tag, total, approx, color, theme, onSave, onFocus,
 const styles = StyleSheet.create({
   head: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 20, paddingTop: 18, paddingBottom: 4, gap: 8 },
   dot: { width: 8, height: 8, borderRadius: 4 },
+  selCircle: { width: 22, height: 22, borderRadius: 11, borderWidth: 1.5, marginRight: 2, alignItems: 'center', justifyContent: 'center' },
+  selTick: { color: '#fff', fontSize: 13, fontWeight: '800', lineHeight: 15 },
   title: { flexShrink: 1, fontSize: 15, fontWeight: '700', textTransform: 'uppercase', letterSpacing: 0.6 },
   input: { flex: 1, padding: 0 },
   date: { fontSize: 13 },

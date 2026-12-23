@@ -429,7 +429,7 @@ describe('trascinare una riga', () => {
   /** Tiene premuta la riga "name" e la lascia subito sotto "under" (null = in cima). */
   const dragTo = async (name: string, under: string | null, m = DIC) => {
     const mid = layout(m);
-    const y = mid(name);
+    const y = mid(name.replace('✓', ''));
     const hit = (root.container.queryAll((i: any) => typeof i.props?.onClick === 'function' && texts(i).startsWith(name)) as any[])[0];
     await act(async () => {
       hit.props.onResponderGrant({ persist() {}, nativeEvent: { pageX: 50, pageY: y }, currentTarget: null });
@@ -493,5 +493,38 @@ describe('trascinare una riga', () => {
     await tap('hotel');
     expect(texts(root.container)).toContain('1 selezionata');
     expect(texts(root.container)).not.toMatch(/[↑↓]/);
+  });
+
+  test('più voci selezionate si spostano insieme, e Annulla le rimette', async () => {
+    await enter('pizza 12', 'cinema 9', 'treno 20', '#regali 28-12', 'libro 12', 'sciarpa 40');
+    const before = db.listMonth(DIC);
+    await tap('Seleziona');
+    await tap('pizza');
+    await tap('treno');
+    await dragTo('✓treno', 'libro');
+    expect(note()).toEqual(['cinema', 'REGALI 28', 'libro (28)', 'pizza (28)', 'treno (28)', 'sciarpa (28)']);
+    expect(texts(root.container)).toContain('2 voci spostate in Regali, per il 28/12');
+    await tap('Annulla');
+    expect(db.listMonth(DIC)).toEqual(before);
+  });
+
+  test('tocco sul titolo: tutta la categoria, e la porto in un\'altra', async () => {
+    await enter('pizza 12', '#regali', 'libro 12', 'sciarpa 40', '', '#casa', 'sedia 30');
+    await tap('Seleziona');
+    await tap('Regali');
+    expect(texts(root.container)).toContain('2 selezionate');
+    await tap('✓Regali');
+    expect(texts(root.container)).toContain('Tocca le righe');
+    await tap('Regali');
+    await dragTo('✓libro', 'sedia');
+    expect(db.listMonth(DIC).filter((l) => l.tag === 'casa').map((l) => l.description)).toEqual(['sedia', 'libro', 'sciarpa']);
+  });
+
+  test('in Seleziona, da una riga non scelta continuo a selezionare', async () => {
+    await enter('pizza 12', 'cinema 9', 'treno 20');
+    await tap('Seleziona');
+    await dragTo('pizza', 'cinema');
+    expect(note()).toEqual(['pizza', 'cinema', 'treno']);
+    expect(texts(root.container)).toContain('2 selezionate');
   });
 });
