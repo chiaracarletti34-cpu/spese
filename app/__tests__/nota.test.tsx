@@ -217,6 +217,15 @@ describe('data su qualsiasi riga', () => {
     expect(note()).toEqual(['REGALI 27', 'libro', 'sciarpa (27)']);
   });
 
+  test('anche le fisse, con o senza cifra', async () => {
+    await enter('luce 40 ogni mese', 'chiamare idraulico ogni mese');
+    await setDay('luce', '20/12');
+    await setDay('chiamare', '22/12');
+    const days = (m: typeof DIC) => db.listMonth(m).map((l) => `${l.description} ${l.date.slice(8)}`);
+    expect(days(DIC)).toEqual(['luce 20', 'chiamare idraulico 22']);
+    expect(days({ y: 2027, m: 1 })).toEqual(['luce 20', 'chiamare idraulico 22']);
+  });
+
   test('le righe senza cifra non hanno la data', async () => {
     await enter('chiedere la taglia');
     await tap('chiedere');
@@ -614,8 +623,9 @@ describe('eliminare una categoria, ordine per data, annulla e ripeti', () => {
     await tap('›');
     await tap('‹');
     expect(note()).toEqual(['treno', '', 'pizza', 'REGALI', 'sciarpa', 'libro']);
+    expect(has('Riordina')).toBe(false); // solo mentre seleziono
     await hold('treno');
-    await tap('Ordina tutto per data');
+    await tap('Riordina');
     expect(note()).toEqual(['pizza', '', 'treno', 'REGALI', 'libro', 'sciarpa']);
     await tap('Annulla');
     expect(note()).toEqual(['treno', '', 'pizza', 'REGALI', 'sciarpa', 'libro']);
@@ -645,9 +655,12 @@ describe('eliminare una categoria, ordine per data, annulla e ripeti', () => {
     await press('Annulla l\'ultima modifica'); // toglie libro, non rifà l'eliminazione
     expect(note()).toEqual(['pizza', 'REGALI']);
     await tap('pizza');
+    await run(() => row().props.onFocus({}));
     await run(() => row().props.onChangeText('pizza 15'));
     await press('Annulla l\'ultima modifica');
     expect(db.listMonth(DIC).find((l) => l.description === 'pizza')!.amountCents).toBe(1200);
+    await press('Ripeti la modifica');
+    expect(db.listMonth(DIC).find((l) => l.description === 'pizza')!.amountCents).toBe(1500);
   });
 
   test('cambiare mese non è una modifica, e la freccia torna nel mese giusto', async () => {

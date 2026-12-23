@@ -1036,7 +1036,7 @@ export default function NoteScreen() {
     });
   };
 
-  /** "Ordina per data": tutto il mese, ogni categoria per conto suo. */
+  /** "Riordina" (per data): tutto il mese, ogni categoria per conto suo. */
   const sortByDate = () => {
     const before = snapshot();
     setPositions(byDate(listData));
@@ -1814,7 +1814,7 @@ export default function NoteScreen() {
                   {selection.size === 1 ? '1 selezionata' : `${selection.size} selezionate`}
                 </Text>
                 <Pressable onPress={sortByDate} hitSlop={8}>
-                  <Text style={[styles.selCount, { color: theme.toastText }]}>Ordina tutto per data</Text>
+                  <Text style={[styles.selCount, { color: theme.toastText }]}>Riordina</Text>
                 </Pressable>
               </View>
               <View style={styles.selActions}>

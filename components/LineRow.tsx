@@ -216,8 +216,8 @@ export function LineRow(props: Props) {
     content = (
       <View style={styles.editRow}>
         <View style={styles.flex}>{content}</View>
-        {(line.kind === 'expense' || line.kind === 'income') && props.onEditDate && (
-          // Data di qualsiasi spesa o entrata, anche se nella nota non si vede: tocco = calendario
+        {(line.kind === 'expense' || line.kind === 'income' || fixed) && props.onEditDate && (
+          // Data di qualsiasi spesa, entrata o fissa (anche senza cifra), pure se nella nota non si vede: tocco = calendario
           <Pressable
             onPress={() => {
               handled.current = true;
