@@ -11,6 +11,7 @@ interface Existing {
   createdAt: string;
   amountCents: number | null;
   status: Status;
+  tag?: string | null;
 }
 
 /** Nuova riga: data futura o frase tipo "devo pagare" = prevista, altrimenti fatta. Note e saldi sono sempre "fatti". */
@@ -23,7 +24,9 @@ export const statusForNew = (p: ParsedLine, today: string): Status =>
  * Se il nuovo testo non ha una data, la riga resta nel suo giorno.
  */
 export function reparse(line: Existing, text: string): ParsedLine {
-  const p = parseLine(text, new Date(line.createdAt), monthOf(line.date));
+  let p = parseLine(text, new Date(line.createdAt), monthOf(line.date));
+  // Categoria presa dal titolo sopra (nel testo non c'è "#"): resta anche se cambio il testo
+  if (!p.tag && line.tag && p.kind !== 'balance' && !line.raw.includes('#') && !text.includes('#')) p = { ...p, tag: line.tag };
   return p.hasExplicitDate ? p : { ...p, date: line.date };
 }
 

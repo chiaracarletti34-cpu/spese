@@ -18,7 +18,7 @@ jest.mock('expo-sqlite', () => {
 });
 
 import * as db from '../index';
-import { blankSpot, isBlank } from '../../lib/blank';
+import { isBlank } from '../../lib/blank';
 import { reparse, statusForNew } from '../../lib/entries';
 import { parseLine, type MonthRef } from '../../lib/parser';
 import { groupLines } from '../../lib/tags';
@@ -34,12 +34,8 @@ const write = (text: string, m: MonthRef) => {
 };
 // gli stessi passi di "invio" su riga vuota
 const blank = (m: MonthRef) => {
-  const ls = shown(m);
-  const { tag, index } = blankSpot(ls);
-  const id = db.insertBlank(parseLine('', NOW, m).date, tag);
-  const order = ls.map((l) => l.id);
-  order.splice(index, 0, id);
-  db.setPositions(order);
+  const id = db.insertBlank(parseLine('', NOW, m).date, null);
+  db.setPositions([...shown(m).map((l) => l.id).filter((x) => x !== id), id]);
   return id;
 };
 
@@ -106,25 +102,6 @@ describe.each(months)('righe vuote, mese %s', (_, m) => {
 
 describe('righe vuote e categorie', () => {
   const m = { y: 2026, m: 12 };
-  test('va sotto l\'ultima riga scritta, libera o in una categoria', () => {
-    write('pizza 12', m);
-    write('pane 3 #spesa', m);
-    blank(m);
-    write('latte 2 #spesa', m);
-    expect(view(m)).toEqual(['pizza 12', 'pane 3 #spesa', '', 'latte 2 #spesa']);
-    write('caffè 1', m);
-    blank(m);
-    write('tè 2', m);
-    expect(view(m)).toEqual(['pizza 12', 'caffè 1', '', 'tè 2', 'pane 3 #spesa', '', 'latte 2 #spesa']);
-  });
-
-  test('se nella categoria restano solo spazi, il titolo sparisce', () => {
-    const id = write('pane 3 #spesa', m);
-    blank(m);
-    db.deleteLine(id);
-    expect(groupLines(db.listMonth(m), new Set()).map((i) => i.type)).toEqual(['line']);
-  });
-
   test('con sole fisse nel mese va sotto le fisse', () => {
     db.createRecurring({ ...parseLine('affitto 300 il 5 ogni mese', NOW, m), date: '2026-12-05' }, 5, TODAY);
     db.ensureRecurring('2026-12');

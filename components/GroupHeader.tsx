@@ -1,7 +1,7 @@
-// Titolo di una categoria ("#spesa"): tocco = scelgo il colore. Se è prevista, tocco sulla data = la cambio.
+// Titolo di una categoria ("#spesa"): tocco = cambio nome (o ci scrivo una data) e colore. Tocco sulla data = calendario.
 // Senza voci sotto si elimina come le righe: swipe a sinistra.
 import { useRef, useState } from 'react';
-import { Animated, PanResponder, Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { Animated, PanResponder, Pressable, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
 import { formatEuro, formatShortDate } from '../lib/format';
 import { TAG_COLORS, tagLabel } from '../lib/tags';
 import type { Theme } from '../lib/theme';
@@ -12,7 +12,9 @@ interface Props {
   approx: boolean;
   color: string;
   theme: Theme;
-  onPickColor: (color: string) => void;
+  /** Titolo modificato: testo scritto e colore scelto (o lo stesso di prima). */
+  onSave: (text: string, color: string) => void;
+  onFocus: () => void;
   /** Data della categoria prevista ("#regali il 28"); null = nessuna. */
   date: string | null;
   onOpenDate: () => void;
@@ -20,8 +22,23 @@ interface Props {
   onDelete?: () => void;
 }
 
-export function GroupHeader({ tag, total, approx, color, theme, onPickColor, date, onOpenDate, onDelete }: Props) {
-  const [open, setOpen] = useState(false);
+export function GroupHeader({ tag, total, approx, color, theme, onSave, onFocus, date, onOpenDate, onDelete }: Props) {
+  // Testo in modifica; null = non sto modificando
+  const [draft, setDraft] = useState<string | null>(null);
+  const start = `${tagLabel(tag)}${date ? ` ${formatShortDate(date)}` : ''}`;
+  // Salvo una volta sola: chiudendo il campo arriva anche il blur
+  const editing = useRef(false);
+  const open = () => {
+    editing.current = true;
+    setDraft(start);
+  };
+  const save = (c: string) => {
+    if (!editing.current) return;
+    editing.current = false;
+    const text = (draft ?? '').trim();
+    setDraft(null);
+    if (c !== color || (text && text !== start)) onSave(text || start, c);
+  };
   const { width } = useWindowDimensions();
   const x = useRef(new Animated.Value(0)).current;
   // Il PanResponder è creato una volta sola: le props aggiornate passano da qui.
@@ -49,29 +66,40 @@ export function GroupHeader({ tag, total, approx, color, theme, onPickColor, dat
 
   return (
     <Animated.View style={{ transform: [{ translateX: x }] }} {...pan.panHandlers}>
-      <Pressable onPress={() => setOpen((o) => !o)} style={styles.head}>
+      <Pressable onPress={open} disabled={draft !== null} style={styles.head}>
         <View style={[styles.dot, { backgroundColor: color }]} />
-        <Text style={[styles.title, { color }]}>{tagLabel(tag)}</Text>
-        {date && (
+        {draft === null ? (
+          <Text style={[styles.title, { color }]}>{tagLabel(tag)}</Text>
+        ) : (
+          <TextInput
+            style={[styles.title, styles.input, { color }]}
+            value={draft}
+            onChangeText={setDraft}
+            onFocus={onFocus}
+            autoFocus
+            autoCorrect={false}
+            returnKeyType="done"
+            submitBehavior="blurAndSubmit"
+            onBlur={() => save(color)}
+          />
+        )}
+        {date && draft === null && (
           <Pressable onPress={onOpenDate} hitSlop={10}>
             <Text style={[styles.date, { color: theme.orange }]}>{formatShortDate(date)}</Text>
           </Pressable>
         )}
-        <View style={styles.space} />
+        {draft === null && <View style={styles.space} />}
         <Text style={[styles.total, { color: theme.secondary }]}>
           {approx ? '≈ ' : ''}{formatEuro(total)}
         </Text>
       </Pressable>
-      {open && (
+      {draft !== null && (
         <View style={styles.palette}>
           {TAG_COLORS.map((c) => (
             <Pressable
               key={c}
               hitSlop={4}
-              onPress={() => {
-                onPickColor(c);
-                setOpen(false);
-              }}
+              onPress={() => save(c)}
               style={[styles.swatch, { backgroundColor: c }, c === color && { borderColor: theme.text, borderWidth: 2.5 }]}
             />
           ))}
@@ -85,6 +113,7 @@ const styles = StyleSheet.create({
   head: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 20, paddingTop: 18, paddingBottom: 4, gap: 8 },
   dot: { width: 8, height: 8, borderRadius: 4 },
   title: { flexShrink: 1, fontSize: 15, fontWeight: '700', textTransform: 'uppercase', letterSpacing: 0.6 },
+  input: { flex: 1, padding: 0 },
   date: { fontSize: 13 },
   space: { flex: 1 },
   total: { fontSize: 15, fontVariant: ['tabular-nums'] },

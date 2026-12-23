@@ -9,7 +9,7 @@ import { StatusBar } from 'expo-status-bar';
 import * as Clipboard from 'expo-clipboard';
 import {
   createRecurring, plannedForCalendar, setPositions, removeRecurrence, setDate, plannedFromIds, type CalendarItem, settleFixed, deleteBalances, deleteLine, ensureRecurring, listRecurring, stopRecurring, updateRecurring,
-  type RecurringRule, getSetting, setSetting, getLine, getRuleReminder, plannedOfRule, upcomingPlanned, setCheckbox, settlePlanned, setLineReminder, setRuleReminder, getTagColors, hasBalance, insertBalance, setInForecast, setTagColor, insertBlank, applyTagTitle, deleteTagTitle, getTagTitles, tagTitleDate, insertLine, setCreatedAt, listMonth, listMovements, monthSummaries, restoreLine, setExactAmount, setStatus,
+  type RecurringRule, getSetting, setSetting, getLine, getRuleReminder, plannedOfRule, upcomingPlanned, setCheckbox, settlePlanned, setLineReminder, setRuleReminder, getTagColors, hasBalance, insertBalance, setInForecast, setTagColor, insertBlank, renameTag, clearPosition, applyTagTitle, deleteTagTitle, getTagTitles, tagTitleDate, insertLine, setCreatedAt, listMonth, listMovements, monthSummaries, restoreLine, setExactAmount, setStatus,
   updateLine, type Line, type MonthSummary, setLineStyle, setRuleSchedule, nextDateOfRule, hasDeletedAfter, ruleDay, takeDropped, twinsOf, snapshotRule, startRuleFrom,
 } from '../db';
 import { AccountSheet } from '../components/AccountSheet';
@@ -46,9 +46,9 @@ import { stripMarks } from '../lib/rich';
 /** Id della barra sopra la tastiera (grassetto, corsivo…). */
 /** Altezza della barra sopra la tastiera. */
 const BAR_H = 47;
-import { followsTitle, parseTagTitle, type TagTitle } from '../lib/tagTitle';
-import { blankSpot, isBlank } from '../lib/blank';
-import { groupLines, tagLabel, type ListItem } from '../lib/tags';
+import { followsTitle, parseTagTitle, parseTitleEdit, type TagTitle } from '../lib/tagTitle';
+import { isBlank } from '../lib/blank';
+import { bottomTag, groupLines, tagLabel, type ListItem } from '../lib/tags';
 import { useTheme } from '../lib/theme';
 
 interface ToastState { message: string; actionLabel?: string; onAction?: () => void }
@@ -805,6 +805,49 @@ export default function NoteScreen() {
     return date ? { ...p, date } : p;
   };
 
+  /** Titolo appena scritto ("#regali"): finché non salto una riga, le voci nuove vanno lì. */
+  const openTag = useRef<{ ym: string; tag: string } | null>(null);
+  const shownNow = () => groupLines(listMonth(month), NONE, {}, getTagTitles(ymOfMonth(month)));
+  const linesOf = (its: ListItem<Line>[]) => its.flatMap((it) => (it.type === 'line' ? [it.line] : []));
+  /** Categoria sopra il punto in cui sto scrivendo. */
+  const tagAbove = () => (openTag.current?.ym === ymOfMonth(month) ? openTag.current.tag : bottomTag(shownNow()));
+
+  /** Titolo toccato e cambiato: nome (in tutti i mesi), data scritta accanto, colore. */
+  const editTitle = (tag: string, text: string, color: string, oldColor: string) => {
+    if (color !== oldColor) {
+      setTagColor(tag, color);
+      setTagColors(getTagColors());
+    }
+    const t = parseTitleEdit(text, new Date(), month);
+    if (!t) return showToast({ message: 'Nome non valido: es. Regali · Regali 28/12' });
+    const today = todayIso();
+    const old = tagTitleDate(ymOfMonth(month), tag, today);
+    const renamed = t.tag !== tag;
+    const undoName = renamed ? renameTag(tag, t.tag, color) : null;
+    // data lasciata com'era ("10/01" può essere di un altro anno)
+    if (old && t.date && text.trim().endsWith(formatShortDate(old))) t.date = old;
+    const newDate = t.date !== old ? t.date ?? today : null; // data cancellata dal titolo = tolta
+    const done = newDate ? applyTitle({ tag: t.tag, date: newDate }) : null;
+    openTag.current = null;
+    const refresh = () => {
+      setTagColors(getTagColors());
+      setRules(listRecurring());
+      reload();
+    };
+    refresh();
+    if (!renamed && !done) return;
+    showToast({
+      message: done && !renamed ? done.message : `Ora si chiama ${tagLabel(t.tag)}`,
+      actionLabel: 'Annulla',
+      onAction: () => {
+        done?.onAction?.();
+        undoName?.();
+        refresh();
+        setToast(null);
+      },
+    });
+  };
+
   /** Ultima fissa creata in automatico: l'avviso offre "Non fissa" per tornare a una riga normale. */
   const lastAutoFixed = useRef<{ ruleId: number; ym: string } | null>(null);
 
@@ -813,12 +856,15 @@ export default function NoteScreen() {
     const today = todayIso();
     const had = getTagTitles(ymOfMonth(month)).get(t.tag) ?? null;
     const { changed, undo } = applyTagTitle(ymOfMonth(month), t, today);
+    // Titolo che c'era già più su: quello che scrivo adesso va comunque lì sotto
+    openTag.current = !t.date || sameMonth(monthOf(t.date), month) ? { ym: ymOfMonth(month), tag: t.tag } : null;
     changed.forEach((l) => sync(l.id));
     const name = tagLabel(t.tag);
     const m = t.date ? monthOf(t.date) : month;
     const where = sameMonth(m, month) ? '' : `, in ${monthName(m.m)}${m.y !== month.y ? ` ${m.y}` : ''}`;
     const message = !t.date ? `Categoria ${name}`
       : t.date > today ? `${name}: tutto previsto per il ${formatShortDate(t.date)}${where}`
+      : t.date < today ? `${name}: voci spostate al ${formatShortDate(t.date)}${where}`
       : had ? `${name}: data tolta` : `Categoria ${name}`;
     return {
       message,
@@ -866,8 +912,16 @@ export default function NoteScreen() {
       const what = p.kind === 'note' ? 'Promemoria fisso' : 'Fissa';
       return `${what}: ${p.description || 'spesa'}, ${ruleLabel(day, p.every, ymOf(rp.date), p.unit, rp.date)}`;
     }
+    // Scritta sotto una categoria: ci entra da sola, senza "#"
+    if (p.tag) openTag.current = null;
+    else if (p.kind !== 'balance') p = { ...p, tag: tagAbove() };
     p = withTitleDate(p);
     const id = insertLine(p, statusForNew(p, todayIso()));
+    if (!p.tag && p.kind !== 'balance') {
+      // Riga libera sotto spazi o categorie: tiene il posto in cui l'ho scritta
+      const now = linesOf(shownNow());
+      if (now.some((l) => l.id === id) && now.some((l) => l.recurringId === null && (l.tag || isBlank(l) || l.pos != null))) setPositions(now.map((l) => l.id));
+    }
     if (p.time || pendingAlerts) {
       // "alle 15" scritto e/o avviso scelto dalla barra
       setLineReminder(id, JSON.stringify({ time: p.time ?? null, alerts: pendingAlerts?.alerts ?? null, v: 2 }));
@@ -933,14 +987,15 @@ export default function NoteScreen() {
     requestAnimationFrame(() => listRef.current?.scrollToEnd({ animated: true }));
   };
 
-  /** Invio senza testo: resta una riga vuota, come in Note. Da lì il mese tiene l'ordine che si vede. */
+  /** Invio senza testo: resta una riga vuota in fondo, come in Note, e la categoria sopra è finita. Da lì il mese tiene l'ordine che si vede. */
   const addBlank = () => {
-    const shown = groupLines(listMonth(month), NONE, {}, getTagTitles(ymOfMonth(month))).flatMap((it) => (it.type === 'line' ? [it.line] : []));
-    const { tag, index } = blankSpot(shown);
-    const id = insertBlank(parseLine('', new Date(), month).date, tag);
-    const order = shown.map((l) => l.id);
-    order.splice(index, 0, id);
-    setPositions(order);
+    openTag.current = null;
+    const its = shownNow();
+    // Subito sotto un titolo ancora senza voci è solo uno spazio: la categoria non è finita
+    const tag = bottomTag(its);
+    const bare = its.some((it) => it.type === 'header' && it.tag === tag && it.empty);
+    const id = insertBlank(parseLine('', new Date(), month).date, bare ? tag : null);
+    setPositions([...linesOf(its).map((l) => l.id), id]);
     setDraft('');
     reload();
     requestAnimationFrame(() => listRef.current?.scrollToEnd({ animated: true }));
@@ -1029,7 +1084,7 @@ export default function NoteScreen() {
     let p = reparse(line, t);
     // Ho cambiato categoria: se la data non l'ho scelta io, segue il titolo nuovo (o torna a oggi se veniva da quello vecchio)
     let moved = false;
-    if (p.tag !== line.tag && line.recurringId === null && !p.hasExplicitDate) {
+    if ((p.tag !== line.tag || isBlank(row)) && line.recurringId === null && !p.hasExplicitDate) {
       const old = tagTitleDate(ymOf(line.date), line.tag, todayIso());
       if (isBlank(row) || followsTitle(line, old)) {
         const plain = { ...p, date: old && line.date === old ? parseLine('', new Date(), month).date : p.date };
@@ -1061,6 +1116,7 @@ export default function NoteScreen() {
       startFixedFrom(line, p.date, undoFixed);
       return;
     }
+    if (p.tag && p.tag !== line.tag) clearPosition(line.id);
     updateLine(line.id, p, moved ? statusForNew(p, todayIso()) : statusAfterEdit(line, p, todayIso()));
     if (p.kind === 'balance') setHasAccount(true);
     if (p.time) {
@@ -1149,7 +1205,7 @@ export default function NoteScreen() {
       : future ? 'planned' : line.status;
     // Testo senza le vecchie parole di data (la data ora è salvata a parte), così una modifica successiva non la sposta.
     const raw = line.amountCents !== null && (line.kind === 'expense' || line.kind === 'income')
-      ? instanceRaw({ ...line, kind: line.kind, amountCents: line.amountCents })
+      ? instanceRaw({ ...line, kind: line.kind, amountCents: line.amountCents, tag: line.raw.includes('#') ? line.tag : null })
       : line.raw;
     setDate(line.id, probe.date, status, raw);
     reload();
@@ -1172,7 +1228,7 @@ export default function NoteScreen() {
       showToast({ message: 'Cifra non valida: es. 12,50 · ~50 · 50-60' });
       return;
     }
-    const raw = [line.description, `${line.kind === 'income' ? '+' : ''}${amount}`, line.tag ? `#${line.tag}` : '']
+    const raw = [line.description, `${line.kind === 'income' ? '+' : ''}${amount}`, line.tag && line.raw.includes('#') ? `#${line.tag}` : '']
       .filter(Boolean)
       .join(' ');
     const p = reparse(line, raw);
@@ -1289,10 +1345,8 @@ export default function NoteScreen() {
                       deleteTagTitle(ymOfMonth(month), it.tag);
                       reload();
                     } : undefined}
-                    onPickColor={(c) => {
-                      setTagColor(it.tag, c);
-                      setTagColors(getTagColors());
-                    }}
+                    onSave={(text, c) => editTitle(it.tag, text, c, it.color)}
+                    onFocus={() => (activeInput.current = null)}
                   />
                 );
               }

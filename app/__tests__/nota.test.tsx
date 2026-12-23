@@ -1,0 +1,178 @@
+// La schermata vera: scrivo le righe come sul telefono e controllo cosa si vede.
+import { afterEach, beforeEach, describe, expect, jest, test } from '@jest/globals';
+
+jest.mock('expo-sqlite', () => {
+  const { DatabaseSync } = require('node:sqlite');
+  const d = new DatabaseSync(':memory:');
+  const args = (a: unknown[]) => (a.length === 1 && Array.isArray(a[0]) ? a[0] : a);
+  return {
+    openDatabaseSync: () => ({
+      execSync: (s: string) => d.exec(s),
+      runSync: (s: string, ...a: unknown[]) => ({ lastInsertRowId: Number(d.prepare(s).run(...args(a)).lastInsertRowid) }),
+      getAllSync: (s: string, ...a: unknown[]) => d.prepare(s).all(...args(a)),
+      getFirstSync: (s: string, ...a: unknown[]) => d.prepare(s).get(...args(a)) ?? null,
+      withTransactionSync: (f: () => void) => f(),
+    }),
+    __db: d,
+  };
+});
+
+jest.mock('expo-clipboard', () => ({ setStringAsync: async () => {} }));
+jest.mock('expo-status-bar', () => ({ StatusBar: () => null }));
+jest.mock('react-native-safe-area-context', () => ({
+  SafeAreaView: require('react-native').View,
+  useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
+}));
+jest.mock('../../lib/notifications', () => ({
+  cancelReminder: () => {}, onReminderOpened: () => () => {}, resyncAll: async () => {}, syncReminder: async () => 'ok',
+}));
+
+import { act } from 'react';
+import { TextInput } from 'react-native';
+import { createRoot } from 'test-renderer';
+import * as db from '../../db';
+import NoteScreen from '../NoteScreen';
+import { groupLines, tagLabel } from '../../lib/tags';
+
+// 10 dicembre 2026, a mezzogiorno
+const NOW = new Date(2026, 11, 10, 12);
+const DIC = { y: 2026, m: 12 };
+
+type Root = ReturnType<typeof createRoot>;
+let root: Root;
+const inst = () => root.container.queryAll((i: any) => i.type === 'TextInput') as any[];
+const run = async (f: () => void) => {
+  await act(async () => {
+    f();
+    jest.advanceTimersByTime(50);
+  });
+};
+/** Campo in fondo alla nota. */
+const bottom = () => inst().find((i) => i.props.submitBehavior === 'submit');
+const enter = async (...texts: string[]) => {
+  for (const t of texts) {
+    if (t) await run(() => bottom().props.onChangeText(t));
+    await run(() => bottom().props.onSubmitEditing?.({ nativeEvent: { text: t } }));
+  }
+};
+const texts = (i: any): string => (typeof i === 'string' ? i : (i.children ?? []).map(texts).join(''));
+/** Tocca il testo esatto (il primo elemento premibile che lo contiene). */
+const tap = async (label: string) => {
+  const hits = root.container.queryAll((i: any) => typeof i.props?.onClick === 'function' && texts(i).startsWith(label)) as any[];
+  if (!hits.length) throw new Error(`"${label}" non c'è`);
+  await run(() => hits[hits.length - 1].props.onClick({ stopPropagation() {}, nativeEvent: { pageY: 0 } }));
+};
+const editTitle = async (label: string, next: string) => {
+  await tap(label);
+  const field = inst().find((i) => i.props.submitBehavior === 'blurAndSubmit');
+  await run(() => field.props.onChangeText(next));
+  await run(() => inst().find((i) => i.props.submitBehavior === 'blurAndSubmit').props.onBlur({}));
+};
+/** La nota come si vede: titoli in maiuscolo, "" = riga vuota. */
+const note = (m = DIC) =>
+  groupLines(db.listMonth(m), new Set(), {}, db.getTagTitles(`${m.y}-${String(m.m).padStart(2, '0')}`)).flatMap((i) =>
+    i.type === 'header' ? [`${tagLabel(i.tag).toUpperCase()}${i.date ? ` ${i.date.slice(8)}` : ''}`]
+      : i.type === 'line' ? [i.line.raw && `${i.line.description}${i.line.status === 'planned' ? ` (${i.line.date.slice(8)})` : ''}`] : []);
+
+beforeEach(async () => {
+  jest.useFakeTimers({ now: NOW });
+  db.initDb();
+  (jest.requireMock('expo-sqlite') as any).__db
+    .exec('DELETE FROM lines; DELETE FROM recurring; DELETE FROM recurring_log; DELETE FROM tag_titles; DELETE FROM tag_colors;');
+  root = createRoot();
+  await run(() => root.render(<NoteScreen />));
+});
+afterEach(async () => {
+  await run(() => root.unmount());
+  jest.useRealTimers();
+});
+
+describe('scrivere sotto una categoria', () => {
+  test('le voci entrano da sole; dopo una riga vuota no, e restano lì sotto', async () => {
+    await enter('pizza 12', '#regali', 'libro 12', 'sciarpa 40', '', 'caffè 1', 'pane 3');
+    expect(note()).toEqual(['pizza', 'REGALI', 'libro', 'sciarpa', '', 'caffè', 'pane']);
+  });
+
+  test('con la data nel titolo sono tutte previste per quel giorno', async () => {
+    await enter('#regali 28-12', 'libro 12', 'profumo 40 il 26', '', 'caffè 1');
+    expect(note()).toEqual(['REGALI 28', 'profumo (26)', 'libro (28)', '', 'caffè']);
+  });
+
+  test('più categorie, una sotto l\'altra', async () => {
+    await enter('#regali', 'libro 12', '', '#casa', 'lampada 30', '', 'caffè 1', 'sciarpa 40 #regali', 'tè 2');
+    expect(note()).toEqual(['REGALI', 'libro', 'sciarpa', '', 'CASA', 'lampada', '', 'caffè', 'tè']);
+  });
+
+  test('riscrivo un titolo che c\'è già più su: le voci nuove vanno lì', async () => {
+    await enter('#regali', 'libro 12', '#casa', 'lampada 30', '#regali', 'sciarpa 40', '', 'caffè 1');
+    expect(note()).toEqual(['REGALI', 'libro', 'sciarpa', 'CASA', 'lampada', '', 'caffè']);
+  });
+
+  test('anche le righe senza cifra', async () => {
+    await enter('#regali', 'chiedere la taglia', 'libro 12');
+    expect(note()).toEqual(['REGALI', 'chiedere la taglia', 'libro']);
+  });
+
+  test('tolta la riga vuota, quello che c\'era sotto resta sotto', async () => {
+    await enter('#regali', 'libro 12', '', 'caffè 1');
+    db.deleteLine(db.listMonth(DIC).find((l) => l.raw === '')!.id);
+    expect(note()).toEqual(['REGALI', 'libro', 'caffè']);
+  });
+
+  test('senza categorie non cambia niente', async () => {
+    await enter('pizza 12', 'regalo 20 il 28', 'pane 3');
+    expect(note()).toEqual(['pizza', 'pane', 'regalo (28)']);
+  });
+});
+
+describe('cambiare il titolo', () => {
+  test('nome nuovo, in tutti i mesi, e ci scrivo ancora sotto', async () => {
+    await enter('#regali', 'libro 12', 'sciarpa 40 il 10 gennaio #regali');
+    await editTitle('Regali', 'Regali di Natale');
+    await enter('profumo 30');
+    expect(note()).toEqual(['REGALI DI NATALE', 'libro', 'profumo']);
+    expect(note({ y: 2027, m: 1 })).toEqual(['REGALI DI NATALE', 'sciarpa (10)']);
+  });
+
+  test('data scritta accanto al nome: vale per tutte le voci sotto; cancellata, si toglie', async () => {
+    await enter('#regali', 'libro 12', 'sciarpa 40');
+    await editTitle('Regali', 'Regali 28-12');
+    expect(note()).toEqual(['REGALI 28', 'libro (28)', 'sciarpa (28)']);
+    await editTitle('Regali', 'Regali');
+    expect(note()).toEqual(['REGALI', 'libro', 'sciarpa']);
+  });
+
+  test('nome e data insieme, poi Annulla', async () => {
+    await enter('#regali', 'libro 12');
+    await editTitle('Regali', 'Natale 24/12');
+    expect(note()).toEqual(['NATALE 24', 'libro (24)']);
+    await tap('Annulla');
+    expect(note()).toEqual(['REGALI', 'libro']);
+  });
+
+  test('il colore resta quello di prima, e un nome non valido non cambia niente', async () => {
+    await enter('#regali', 'libro 12');
+    await editTitle('Regali', '123');
+    expect(note()).toEqual(['REGALI', 'libro']);
+    const { tagColor } = require('../../lib/tags');
+    await editTitle('Regali', 'Doni');
+    expect(db.getTagColors().doni).toBe(tagColor('regali'));
+  });
+});
+
+test('nome che c\'è già: diventano una categoria sola, e Annulla le divide', async () => {
+  await enter('pane 3 #spesa', 'libro 12 #regali');
+  const before = note();
+  await editTitle('Regali', 'Spesa');
+  expect(note()).toEqual(['SPESA', 'pane', 'libro']);
+  await tap('Annulla');
+  expect(note()).toEqual(before);
+});
+
+test('una voce cambiata resta nella sua categoria', async () => {
+  await enter('#regali 28-12', 'libro 12');
+  await tap('libro');
+  await run(() => inst().find((i) => i.props.submitBehavior === 'blurAndSubmit').props.onChangeText('libro bello 15'));
+  await run(() => inst().find((i) => i.props.submitBehavior === 'blurAndSubmit').props.onBlur({}));
+  expect(note()).toEqual(['REGALI 28', 'libro bello (28)']);
+});

@@ -396,7 +396,7 @@ export function tagTitleDate(ym: string, tag: string | null, today: string): str
 
 /**
  * "#regali il 28" scritto nella pagina "ym": crea il titolo e le voci sotto prendono quella data.
- * Restano ferme le fisse e le voci con una data loro. Con "oggi" (o un giorno passato) la data si toglie.
+ * Restano ferme le fisse e le voci con una data loro. Con "oggi" la data si toglie; un giorno passato sposta le voci lì, già spese.
  * Restituisce le righe cambiate (com'erano prima) e come annullare.
  */
 export function applyTagTitle(ym: string, { tag, date }: TagTitle, today: string): { changed: Line[]; undo: () => void } {
@@ -415,8 +415,8 @@ export function applyTagTitle(ym: string, { tag, date }: TagTitle, today: string
       const old = tagTitleDate(m, tag, today);
       for (const l of listMonth({ y: Number(m.slice(0, 4)), m: Number(m.slice(5, 7)) })) {
         if (l.tag !== tag || l.recurringId !== null || (l.kind !== 'expense' && l.kind !== 'income')) continue;
-        // Data tolta: tornano a oggi solo le voci che l'avevano presa dal titolo
-        if (!followsTitle(l, old) || (date <= today && l.date !== old)) continue;
+        // "oggi" = data tolta: ci tornano solo le voci che l'avevano presa dal titolo
+        if (!followsTitle(l, old) || (date === today && l.date !== old)) continue;
         const status: Status = date > today ? 'planned' : 'done';
         if (l.date === date && l.status === status) continue;
         changed.push(l);
@@ -436,6 +436,40 @@ export function applyTagTitle(ym: string, { tag, date }: TagTitle, today: string
       }
     }),
   };
+}
+
+/**
+ * Cambia nome a una categoria in tutti i mesi, fisse comprese. Se il nome nuovo c'è già, le due diventano una.
+ * "color" = il colore che si vede, che resta lo stesso. Restituisce come annullare.
+ */
+export function renameTag(from: string, to: string, color: string): () => void {
+  const lines = db.getAllSync<{ id: number; raw: string }>('SELECT id, raw FROM lines WHERE tag = ?', from);
+  const rules = db.getAllSync<{ id: number; raw: string }>('SELECT id, raw FROM recurring WHERE tag = ?', from);
+  const titles = db.getAllSync<{ n: number; ym: string; tag: string; date: string | null }>(
+    'SELECT rowid AS n, ym, tag, date FROM tag_titles WHERE tag IN (?, ?)', from, to);
+  const colors = db.getAllSync<{ tag: string; color: string }>('SELECT tag, color FROM tag_colors WHERE tag IN (?, ?)', from, to);
+  const merging = colors.some((c) => c.tag === to)
+    || db.getFirstSync('SELECT 1 AS x FROM lines WHERE tag = ? LIMIT 1', to) !== null || titles.some((t) => t.tag === to);
+  const word = new RegExp(`#${from}(?![\\p{L}\\p{N}_-])`, 'giu');
+  db.withTransactionSync(() => {
+    for (const l of lines) db.runSync('UPDATE lines SET raw = ?, tag = ? WHERE id = ?', l.raw.replace(word, `#${to}`), to, l.id);
+    for (const r of rules) db.runSync('UPDATE recurring SET raw = ?, tag = ? WHERE id = ?', r.raw.replace(word, `#${to}`), to, r.id);
+    for (const t of titles) {
+      if (t.tag !== from) continue;
+      if (titles.some((o) => o.tag === to && o.ym === t.ym)) deleteTagTitle(t.ym, from);
+      else db.runSync('UPDATE tag_titles SET tag = ? WHERE ym = ? AND tag = ?', to, t.ym, from);
+    }
+    db.runSync('DELETE FROM tag_colors WHERE tag = ?', from);
+    if (!merging) setTagColor(to, color);
+  });
+  return () => db.withTransactionSync(() => {
+    for (const l of lines) db.runSync('UPDATE lines SET raw = ?, tag = ? WHERE id = ?', l.raw, from, l.id);
+    for (const r of rules) db.runSync('UPDATE recurring SET raw = ?, tag = ? WHERE id = ?', r.raw, from, r.id);
+    db.runSync('DELETE FROM tag_titles WHERE tag IN (?, ?)', from, to);
+    for (const t of titles) db.runSync('INSERT INTO tag_titles (rowid, ym, tag, date) VALUES (?, ?, ?, ?)', t.n, t.ym, t.tag, t.date);
+    db.runSync('DELETE FROM tag_colors WHERE tag IN (?, ?)', from, to);
+    for (const c of colors) setTagColor(c.tag, c.color);
+  });
 }
 
 export function setInForecast(id: number, on: boolean) {
@@ -765,6 +799,11 @@ export function setPositions(ids: number[]) {
   db.withTransactionSync(() => {
     ids.forEach((id, i) => db.runSync('UPDATE lines SET pos = ? WHERE id = ?', (i + 1) * 10, id));
   });
+}
+
+/** La riga perde il posto scelto a mano (ha cambiato categoria): va in fondo al suo gruppo. */
+export function clearPosition(id: number) {
+  db.runSync('UPDATE lines SET pos = NULL WHERE id = ?', id);
 }
 
 /** Promemoria di una sola riga (null = usa quelli generali). */

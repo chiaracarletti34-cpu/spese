@@ -11,7 +11,7 @@ export function tagColor(tag: string, chosen: Record<string, string> = {}): stri
   return TAG_COLORS[h % TAG_COLORS.length];
 }
 
-export const tagLabel = (tag: string) => tag[0].toUpperCase() + tag.slice(1);
+export const tagLabel = (tag: string) => tag[0].toUpperCase() + tag.slice(1).replace(/_/g, ' ');
 
 interface Groupable {
   id: number;
@@ -22,6 +22,8 @@ interface Groupable {
   recurringId?: number | null;
   inForecast?: boolean;
   raw?: string;
+  /** Posto scelto a mano; null = ordine per data. */
+  pos?: number | null;
 }
 
 export type ListItem<L> =
@@ -30,8 +32,9 @@ export type ListItem<L> =
   | { type: 'fixedHeader'; total: number; approx: boolean };
 
 /**
- * In alto le spese fisse (↻), poi le righe senza categoria (nell'ordine in cui le ho scritte), poi un gruppo per categoria,
- * nell'ordine in cui le categorie compaiono. Il totale del titolo è la somma delle spese meno le entrate.
+ * In alto le spese fisse (↻), poi le righe senza categoria, poi un gruppo per categoria, nell'ordine in cui compaiono.
+ * Una riga libera messa sotto una categoria (dopo una riga vuota) resta lì sotto: comincia un altro pezzo di nota.
+ * Il totale del titolo è la somma delle spese meno le entrate.
  */
 export function groupLines<L extends Groupable>(
   lines: L[],
@@ -41,24 +44,31 @@ export function groupLines<L extends Groupable>(
   titles: ReadonlyMap<string, string | null> = new Map(),
 ): ListItem<L>[] {
   const fixed: L[] = [];
-  const loose: L[] = [];
+  const parts: { loose: L[]; tags: string[]; closed: boolean }[] = [{ loose: [], tags: [], closed: false }];
   const groups = new Map<string, L[]>();
+  // Categoria rimasta con sole righe vuote e senza titolo: gli spazi valgono come righe libere
+  const real = new Set(titles.keys());
+  for (const l of lines) if (l.recurringId == null && l.tag && l.raw !== '') real.add(l.tag);
   for (const l of lines) {
+    let part = parts[parts.length - 1];
     if (l.recurringId != null) fixed.push(l); // le fisse stanno tutte in alto
-    else if (!l.tag) loose.push(l);
-    else {
-      if (!groups.has(l.tag)) groups.set(l.tag, []);
+    else if (!l.tag || !real.has(l.tag)) {
+      if (part.closed && l.pos != null) parts.push((part = { loose: [], tags: [], closed: false }));
+      part.loose.push(l);
+    } else {
+      if (!groups.has(l.tag)) {
+        groups.set(l.tag, []);
+        part.tags.push(l.tag);
+        part.closed ||= l.pos != null;
+      }
       groups.get(l.tag)!.push(l);
     }
   }
-  // Categoria rimasta con sole righe vuote: niente titolo, gli spazi tornano tra le righe libere
-  for (const [tag, ls] of groups) {
-    if (!titles.has(tag) && ls.every((l) => l.raw === '')) {
-      loose.push(...ls);
-      groups.delete(tag);
-    }
+  for (const tag of titles.keys()) {
+    if (groups.has(tag)) continue;
+    groups.set(tag, []);
+    parts[parts.length - 1].tags.push(tag);
   }
-  for (const tag of titles.keys()) if (!groups.has(tag)) groups.set(tag, []);
   const items: ListItem<L>[] = [];
   if (fixed.length) {
     let total = 0;
@@ -71,20 +81,33 @@ export function groupLines<L extends Groupable>(
     items.push({ type: 'fixedHeader', total, approx });
     for (const line of fixed) items.push({ type: 'line', line });
   }
-  for (const line of loose) items.push({ type: 'line', line });
-  for (const [tag, ls] of groups) {
-    let total = 0;
-    let approx = false;
-    for (const l of ls) {
-      if (l.amountCents === null || excluded.has(l.id) || l.kind === 'balance') continue;
-      total += l.amountCents;
-      approx ||= l.isEstimate;
+  for (const part of parts) {
+    for (const line of part.loose) items.push({ type: 'line', line });
+    for (const tag of part.tags) {
+      const ls = groups.get(tag)!;
+      let total = 0;
+      let approx = false;
+      for (const l of ls) {
+        if (l.amountCents === null || excluded.has(l.id) || l.kind === 'balance') continue;
+        total += l.amountCents;
+        approx ||= l.isEstimate;
+      }
+      items.push({
+        type: 'header', tag, total, approx, color: tagColor(tag, chosen),
+        date: titles.get(tag) ?? null, empty: ls.every((l) => l.raw === ''),
+      });
+      for (const line of ls) items.push({ type: 'line', line });
     }
-    items.push({
-      type: 'header', tag, total, approx, color: tagColor(tag, chosen),
-      date: titles.get(tag) ?? null, empty: ls.every((l) => l.raw === ''),
-    });
-    for (const line of ls) items.push({ type: 'line', line });
   }
   return items;
+}
+
+/** Categoria in fondo alla nota: quello che scrivo lì sotto ci finisce dentro. null = ultima riga libera, o spazio. */
+export function bottomTag<L extends Groupable>(items: ListItem<L>[]): string | null {
+  let tag: string | null = null;
+  for (const it of items) {
+    if (it.type === 'header') tag = it.tag;
+    else if (it.type === 'line' && (!it.line.tag || it.line.recurringId != null)) tag = null;
+  }
+  return tag;
 }
