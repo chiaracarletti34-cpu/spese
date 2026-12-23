@@ -1045,3 +1045,45 @@ export function nextDateOfRule(ruleId: number, today: string): string | null {
     "SELECT date FROM lines WHERE recurring_id = ? AND status = 'planned' AND date >= ? ORDER BY date LIMIT 1", ruleId, today,
   )?.date ?? null;
 }
+
+// ---------- Annulla e ripeti: fotografia di tutto quello che si scrive nella nota ----------
+
+type AnyRow = Record<string, string | number | null>;
+const SNAP_TABLES = ['recurring', 'recurring_log', 'tag_titles', 'tag_colors'] as const;
+
+const insertRow = (table: string, r: AnyRow) => {
+  const cols = Object.keys(r);
+  db.runSync(`INSERT INTO ${table} (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`, cols.map((c) => r[c]));
+};
+/** Le righe come testo, per confrontarle. L'id della notifica non è una modifica mia: resta fuori. */
+const lineRows = () =>
+  db.getAllSync<Row & AnyRow>('SELECT * FROM lines ORDER BY id').map((r) => {
+    const { notification_id: _n, ...rest } = r;
+    return { id: r.id, text: JSON.stringify(rest), row: r };
+  });
+
+export function snapshot(): string {
+  return JSON.stringify({
+    lines: lineRows().map((l) => l.text),
+    ...Object.fromEntries(SNAP_TABLES.map((t) => [t, db.getAllSync<AnyRow>(`SELECT * FROM ${t} ORDER BY rowid`)])),
+  });
+}
+
+/** Rimette tutto com'era. "gone" = righe tolte o cambiate, com'erano adesso; "ids" = righe rimesse (avvisi da riprogrammare). */
+export function restoreSnapshot(state: string): { gone: Line[]; ids: number[] } {
+  const want = JSON.parse(state) as { lines: string[] } & Record<(typeof SNAP_TABLES)[number], AnyRow[]>;
+  const now = lineRows();
+  const keep = new Set(want.lines);
+  const have = new Set(now.map((l) => l.text));
+  const gone = now.filter((l) => !keep.has(l.text));
+  const back = want.lines.filter((t) => !have.has(t)).map((t) => JSON.parse(t) as AnyRow);
+  db.withTransactionSync(() => {
+    for (const l of gone) deleteLine(l.id);
+    for (const r of back) insertRow('lines', r);
+    for (const t of SNAP_TABLES) {
+      db.runSync(`DELETE FROM ${t}`);
+      for (const r of want[t]) insertRow(t, r);
+    }
+  });
+  return { gone: gone.map((l) => toLine(l.row)), ids: back.map((r) => Number(r.id)) };
+}

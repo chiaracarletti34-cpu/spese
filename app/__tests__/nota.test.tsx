@@ -561,4 +561,101 @@ describe('trascinare una riga', () => {
       expect(note()).toEqual(['gas', 'VIAGGI 28', '', 'REGALI', 'libro']);
     });
   });
+
+  test('tenuta premuta e lasciata: si seleziona, e poi le selezionate si spostano', async () => {
+    await enter('pizza 12', 'cinema 9', 'treno 20');
+    await dragTo('pizza', 'pizza');
+    expect(texts(root.container)).toContain('1 selezionata');
+    await tap('cinema');
+    await dragTo('✓cinema', 'treno');
+    expect(note()).toEqual(['treno', 'pizza', 'cinema']);
+  });
+
+  test('titolo tenuto premuto e lasciato: si seleziona tutta la categoria', async () => {
+    await enter('pizza 12', '#regali', 'libro 12', 'sciarpa 40');
+    await dragTo('Regali', 'Regali');
+    expect(texts(root.container)).toContain('2 selezionate');
+  });
+});
+
+describe('eliminare una categoria, ordine per data, annulla e ripeti', () => {
+  const { GroupHeader } = require('../../components/GroupHeader');
+  /** Proprietà del titolo, dallo schermo (lo swipe vero si prova sul telefono). */
+  const header = (tag: string) => {
+    let f = (root.container.queryAll((i: any) => typeof i.props?.onClick === 'function' && texts(i).startsWith(tagLabel(tag)))[0] as any).unstable_fiber;
+    while (f && f.type !== GroupHeader) f = f.return;
+    return f.memoizedProps;
+  };
+  const has = (t: string) => texts(root.container).includes(t);
+
+  test('swipe sul titolo: via la categoria e le sue voci, Annulla la rimette', async () => {
+    await enter('pizza 12', '#regali 28-12', 'libro 12', 'sciarpa 40', '#casa', 'luce 8', 'gas 30 ogni mese #casa');
+    db.setCheckbox(db.listMonth(DIC).find((l) => l.description === 'libro')!.id, 1);
+    const before = db.snapshot();
+    await run(() => header('regali').onDelete());
+    expect(note()).toEqual(['gas', 'pizza', 'CASA', 'luce']);
+    expect(has('Regali eliminata con 2 voci')).toBe(true);
+    await tap('Annulla');
+    expect(db.snapshot()).toBe(before);
+    await run(() => header('casa').onDelete());
+    expect(note()).toEqual(['gas', 'pizza', 'REGALI 28', 'libro (28)', 'sciarpa (28)']);
+  });
+
+  test('ordina per data: ogni categoria per conto suo, gli spazi restano', async () => {
+    await enter('treno 20 il 9/12/2026', '', 'pizza 12 il 3/12/2026', 'sciarpa 40 il 8/12/2026 #regali', 'libro 12 il 2/12/2026 #regali');
+    // ordine messo a mano
+    const id = (d: string) => db.listMonth(DIC).find((l) => l.description === d)!.id;
+    db.setPositions(['treno', '', 'pizza', 'sciarpa', 'libro'].map(id));
+    await tap('›');
+    await tap('‹');
+    expect(note()).toEqual(['treno', '', 'pizza', 'REGALI', 'sciarpa', 'libro']);
+    await tap('Seleziona');
+    await tap('Ordina per data');
+    expect(note()).toEqual(['pizza', '', 'treno', 'REGALI', 'libro', 'sciarpa']);
+    await tap('Annulla');
+    expect(note()).toEqual(['treno', '', 'pizza', 'REGALI', 'sciarpa', 'libro']);
+  });
+
+  test('le frecce tornano indietro e avanti di più passi', async () => {
+    expect([has('↶'), has('↷')]).toEqual([false, false]);
+    await enter('pizza 12', 'cinema 9', '#regali', 'libro 12');
+    await run(() => header('regali').onDelete());
+    await tap('↶');
+    expect(note()).toEqual(['pizza', 'cinema', 'REGALI', 'libro']);
+    await tap('↶');
+    await tap('↶');
+    expect(note()).toEqual(['pizza', 'cinema']);
+    await tap('↷');
+    await tap('↷');
+    expect(note()).toEqual(['pizza', 'cinema', 'REGALI', 'libro']);
+    // modifica nuova: non c'è più niente da ripetere
+    await enter('treno 20 #casa');
+    expect(has('↷')).toBe(false);
+  });
+
+  test('Annulla dell\'avviso e frecce vanno d\'accordo; la riga aperta si salva prima', async () => {
+    await enter('pizza 12', '#regali', 'libro 12');
+    await run(() => header('regali').onDelete());
+    await tap('Annulla');
+    await tap('↶'); // toglie libro, non rifà l'eliminazione
+    expect(note()).toEqual(['pizza', 'REGALI']);
+    await tap('pizza');
+    await run(() => row().props.onChangeText('pizza 15'));
+    await tap('↶');
+    expect(db.listMonth(DIC).find((l) => l.description === 'pizza')!.amountCents).toBe(1200);
+  });
+
+  test('cambiare mese non è una modifica, e la freccia torna nel mese giusto', async () => {
+    await enter('gas 30 ogni mese', 'pizza 12');
+    for (const _ of [1, 2, 3]) await tap('›');
+    await tap('↶');
+    expect(note()).toEqual(['gas']);
+    expect(has('Dicembre')).toBe(true);
+    await tap('↶');
+    expect(note()).toEqual([]);
+    expect(db.listMonth({ y: 2027, m: 1 })).toEqual([]);
+    expect(has('↶')).toBe(false);
+    await tap('↷');
+    expect(note({ y: 2027, m: 1 })).toEqual(['gas (10)']);
+  });
 });

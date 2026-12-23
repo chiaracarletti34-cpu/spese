@@ -26,6 +26,9 @@ interface Props {
   onAccountPress: () => void;
   /** "Seleziona": entra nella selezione di più righe. */
   onSelect: () => void;
+  /** Frecce annulla e ripeti: si vedono solo se c'è qualcosa da annullare o ripetere. */
+  onUndo?: () => void;
+  onRedo?: () => void;
   /** Campanella: pagina Notifiche. */
   onBell?: () => void;
   /** Totale mensile delle spese fisse (null = nessuna spesa fissa). */
@@ -58,6 +61,16 @@ export function MonthHeader(p: Props) {
         {p.onBell && (
           <Pressable onPress={p.onBell} hitSlop={10} style={styles.bellBtn}>
             <Bell color={theme.orange} />
+          </Pressable>
+        )}
+        {p.onUndo && (
+          <Pressable onPress={p.onUndo} hitSlop={8} accessibilityLabel="Annulla l'ultima modifica">
+            <Text style={[styles.undo, { color: theme.secondary }]}>↶</Text>
+          </Pressable>
+        )}
+        {p.onRedo && (
+          <Pressable onPress={p.onRedo} hitSlop={8} accessibilityLabel="Ripeti la modifica">
+            <Text style={[styles.undo, { color: theme.secondary }]}>↷</Text>
           </Pressable>
         )}
         <Pressable onPress={p.onSelect} hitSlop={10}>
@@ -102,6 +115,7 @@ const styles = StyleSheet.create({
   title: { fontSize: 26, fontWeight: '700', letterSpacing: 0.3 },
   arrow: { fontSize: 24, paddingHorizontal: 6, marginTop: 2 },
   bellBtn: { paddingHorizontal: 8, paddingVertical: 4, marginRight: 14, transform: [{ scale: 1.25 }] },
+  undo: { fontSize: 22, paddingHorizontal: 6 },
   select: { fontSize: 14, fontWeight: '500', marginLeft: 4 },
   stats: { flexDirection: 'row', marginTop: 8, gap: 10 },
   stats2: { marginTop: 8 },

@@ -8,7 +8,7 @@ import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import { StatusBar } from 'expo-status-bar';
 import * as Clipboard from 'expo-clipboard';
 import {
-  createRecurring, plannedForCalendar, setPositions, removeRecurrence, setDate, plannedFromIds, type CalendarItem, settleFixed, deleteBalances, deleteLine, moveLines, ensureRecurring, listRecurring, stopRecurring, updateRecurring,
+  createRecurring, plannedForCalendar, setPositions, removeRecurrence, setDate, plannedFromIds, type CalendarItem, settleFixed, deleteBalances, deleteLine, moveLines, snapshot, restoreSnapshot, ensureRecurring, listRecurring, stopRecurring, updateRecurring,
   type RecurringRule, getSetting, setSetting, getLine, getRuleReminder, plannedOfRule, upcomingPlanned, setCheckbox, settlePlanned, setLineReminder, setRuleReminder, getTagColors, hasBalance, insertBalance, setInForecast, setTagColor, insertBlank, setCounts, settleEstimates, renameTag, clearPosition, clearTag, applyTagTitle, deleteTagTitle, getTagTitles, tagTitleDate, insertLine, setCreatedAt, listMonth, listMovements, monthSummaries, restoreLine, setExactAmount, setStatus,
   updateLine, type Line, type MonthSummary, setLineStyle, setRuleSchedule, nextDateOfRule, hasDeletedAfter, ruleDay, takeDropped, twinsOf, snapshotRule, startRuleFrom,
 } from '../db';
@@ -39,7 +39,7 @@ import { formatEuro, formatLineAmount, formatMonth, formatNumber, formatShortDat
 import { cancelReminder, onReminderOpened, resyncAll, syncReminder } from '../lib/notifications';
 import { rawWithAmount } from '../lib/reminder';
 import { parseLine, type MonthRef, type ParsedLine } from '../lib/parser';
-import { clampGroup, clampSlot, dropGroup, dropLines, movingWith, withoutTag } from '../lib/reorder';
+import { byDate, clampGroup, clampSlot, dropGroup, dropLines, movingWith, withoutTag } from '../lib/reorder';
 import { hasLineBreak, splitPasted } from '../lib/paste';
 import { monthTotals } from '../lib/totals';
 import { textStyleFor, type StyleKey } from '../lib/textStyle';
@@ -87,7 +87,45 @@ export default function NoteScreen() {
   const inputRef = useRef<ComponentRef<typeof TextInput>>(null);
   const toastTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
-  const reload = useCallback(() => {
+  // ---- Annulla e ripeti: dopo ogni modifica tengo com'era tutto prima (fino a 30 passi, finché l'app resta aperta) ----
+  type Step = { state: string; month: MonthRef };
+  const history = useRef({
+    now: null as string | null, past: [] as Step[], future: [] as Step[],
+    timer: undefined as ReturnType<typeof setTimeout> | undefined, auto: false,
+  });
+  const [canStep, setCanStep] = useState({ undo: false, redo: false });
+  const monthNow = useRef(month);
+  monthNow.current = month;
+  const flushStep = () => {
+    const h = history.current;
+    if (h.timer === undefined) return;
+    clearTimeout(h.timer);
+    h.timer = undefined;
+    const state = snapshot();
+    if (h.now !== null && !h.auto && state !== h.now) {
+      const step = { state: h.now, month: monthNow.current };
+      if (h.past[h.past.length - 1]?.state === state) {
+        // "Annulla" dell'avviso: è un passo indietro, non una modifica nuova
+        h.past.pop();
+        h.future.push(step);
+      } else {
+        h.past = [...h.past, step].slice(-30);
+        h.future = [];
+      }
+    }
+    h.now = state;
+    h.auto = false;
+    setCanStep({ undo: h.past.length > 0, redo: h.future.length > 0 });
+  };
+  /** auto = l'app si è aggiornata da sola (cambio mese, fisse generate): non è un passo da annullare. */
+  const markStep = (auto: boolean) => {
+    const h = history.current;
+    h.auto ||= auto;
+    if (h.timer === undefined) h.timer = setTimeout(flushStep, 0);
+  };
+  useEffect(() => () => clearTimeout(history.current.timer), []);
+
+  const load = useCallback(() => {
     settleFixed(todayIso());
     settlePlanned(todayIso()); // arrivato il giorno, una prevista conta come fatta
     settleEstimates();
@@ -95,7 +133,14 @@ export default function NoteScreen() {
     setTagTitles(getTagTitles(ymOfMonth(month)));
     setMovements(listMovements());
   }, [month]);
-  useEffect(reload, [reload]);
+  const reload = useCallback(() => {
+    load();
+    markStep(false);
+  }, [load]);
+  useEffect(() => {
+    load();
+    markStep(true);
+  }, [load]);
 
   // Righe senza categoria prima, poi un titolo per ogni "#categoria".
   const items = useMemo(() => groupLines(lines, NONE, tagColors, tagTitles), [lines, tagColors, tagTitles]);
@@ -107,11 +152,12 @@ export default function NoteScreen() {
     const sub = AppState.addEventListener('change', (s) => {
       if (s === 'active') {
         setToday(todayIso());
-        reload();
+        load();
+        markStep(true);
       }
     });
     return () => sub.remove();
-  }, [reload]);
+  }, [load]);
 
   useEffect(() => {
     // Altezza della tastiera: serve solo per tenere l'avviso in basso sopra la tastiera.
@@ -405,7 +451,7 @@ export default function NoteScreen() {
   }), []);
 
   // ---------- Selezione di più righe ----------
-  // null = non sto selezionando; altrimenti gli id selezionati (si entra con "Seleziona")
+  // null = non sto selezionando; altrimenti gli id selezionati (si entra con "Seleziona" o tenendo premuta una riga)
   const [selection, setSelection] = useState<ReadonlySet<number> | null>(null);
   const selectedLines = useMemo(() => (selection ? lines.filter((l) => selection.has(l.id)) : []), [selection, lines]);
 
@@ -526,7 +572,7 @@ export default function NoteScreen() {
   const moveLift = (pageY: number) => {
     const d = lift.current;
     if (!d.active || d.pos.size === 0) return;
-    d.moved ||= Math.abs(pageY - d.y) > 4;
+    d.moved ||= Math.abs(pageY - d.y) > 8;
     if (!d.moved) return; // tenuta premuta e basta
     d.y = pageY;
     const box = listBox.current;
@@ -578,6 +624,11 @@ export default function NoteScreen() {
     setScrollOn(true);
     setLifted(null);
     setDropAfter(null);
+    if (!d.moved) {
+      // Tenuta premuta e lasciata senza trascinare: la seleziono (dal titolo, tutta la categoria)
+      if (drop) setSelection(new Set([...(selection ?? []), ...(d.tag ? groupIds(d.tag) : [d.id])]));
+      return;
+    }
     if (d.tag) {
       if (drop && d.after !== null) moveGroup(d.tag, d.after);
       return;
@@ -933,6 +984,65 @@ export default function NoteScreen() {
     setSelection(null);
     reload();
     showToast({ message: allOff ? 'Di nuovo contate' : 'Non contate: restano nella nota ma fuori dai totali' });
+  };
+
+  /** Rimette la nota com'era in quel momento. */
+  const putBack = (state: string) => {
+    const { gone, ids } = restoreSnapshot(state);
+    gone.forEach((l) => cancelReminder(l));
+    openTag.current = null;
+    setEditingId(null);
+    setSelection(null);
+    setToast(null);
+    setTagColors(getTagColors());
+    setHasAccount(hasBalance());
+    setPrevLines(listMonth(shiftMonth(month, -1)));
+    refreshFixed();
+    reload();
+    ids.forEach((id) => sync(id));
+  };
+  /** Frecce in alto: un passo indietro o avanti, nel mese in cui avevo fatto la modifica. */
+  const stepBy = (dir: 'past' | 'future') => {
+    // Riga aperta: prima la salvo, così è lei l'ultima modifica
+    const open = editingLineNow();
+    const text = activeInput.current?.getText?.();
+    if (open && text !== undefined) endEdit(open, text);
+    flushStep();
+    const h = history.current;
+    const step = h[dir].pop();
+    if (!step || h.now === null) return;
+    h[dir === 'past' ? 'future' : 'past'].push({ state: h.now, month: step.month });
+    markStep(true);
+    putBack(step.state);
+    if (!sameMonth(step.month, month)) setMonth(step.month);
+  };
+
+  /** Swipe sul titolo: via la categoria da questo mese, con tutte le sue voci (le fisse restano). */
+  const removeGroup = (tag: string) => {
+    const before = snapshot();
+    const gone = lines.filter((l) => l.tag === tag && l.recurringId === null);
+    gone.forEach((l) => {
+      cancelReminder(l);
+      deleteLine(l.id);
+    });
+    deleteTagTitle(ymOfMonth(month), tag);
+    if (openTag.current?.tag === tag) openTag.current = null;
+    reload();
+    const n = gone.filter((l) => !isBlank(l)).length;
+    showToast({
+      message: `${tagLabel(tag)} eliminata${n ? ` con ${n === 1 ? '1 voce' : `${n} voci`}` : ''}`,
+      actionLabel: 'Annulla',
+      onAction: () => putBack(before),
+    });
+  };
+
+  /** "Ordina per data": tutto il mese, ogni categoria per conto suo. */
+  const sortByDate = () => {
+    const before = snapshot();
+    setPositions(byDate(listData));
+    setSelection(null);
+    reload();
+    showToast({ message: 'In ordine di data', actionLabel: 'Annulla', onAction: () => putBack(before) });
   };
 
   /** Copia il testo delle righe selezionate, una per riga (si può incollare in Note o di nuovo qui). */
@@ -1495,6 +1605,8 @@ export default function NoteScreen() {
             onTitlePress={openCalendar}
             onDetail={openDetail}
             hasFixed={rules.length > 0}
+            onUndo={canStep.undo ? () => stepBy('past') : undefined}
+            onRedo={canStep.redo ? () => stepBy('future') : undefined}
             onSelect={() => {
               setEditingId(null);
               Keyboard.dismiss();
@@ -1572,10 +1684,7 @@ export default function NoteScreen() {
                     theme={theme}
                     date={it.date && it.date > today ? it.date : null}
                     onOpenDate={() => setDayPick({ mode: 'tag', id: null, y: 0, start: it.date ?? undefined, tag: it.tag })}
-                    onDelete={it.empty && tagTitles.has(it.tag) ? () => {
-                      deleteTagTitle(ymOfMonth(month), it.tag);
-                      reload();
-                    } : undefined}
+                    onDelete={() => removeGroup(it.tag)}
                     onSave={(text, c) => editTitle(it.tag, text, c, it.color)}
                     selecting={selection !== null}
                     selected={groupIds(it.tag).length > 0 && groupIds(it.tag).every((id) => selection?.has(id))}
@@ -1715,15 +1824,23 @@ export default function NoteScreen() {
                 >
                   <Text style={[styles.selAction, { color: theme.toastText }]}>{selection.size === lines.length && lines.length ? 'Nessuna' : 'Tutte'}</Text>
                 </Pressable>
-                <Pressable onPress={copySelected} hitSlop={8} disabled={!selection.size}>
-                  <Text style={[styles.selAction, { color: selection.size ? theme.toastText : theme.faint }]}>Copia</Text>
-                </Pressable>
-                <Pressable onPress={toggleSelectedForecast} hitSlop={8} disabled={!selection.size}>
-                  <Text style={[styles.selAction, { color: selection.size ? theme.toastText : theme.faint }]}>Non contare</Text>
-                </Pressable>
-                <Pressable onPress={deleteSelected} hitSlop={8} disabled={!selection.size}>
-                  <Text style={[styles.selAction, { color: selection.size ? theme.danger : theme.faint }]}>Elimina</Text>
-                </Pressable>
+                {selection.size === 0 ? (
+                  <Pressable onPress={sortByDate} hitSlop={8}>
+                    <Text style={[styles.selAction, { color: theme.toastText }]}>Ordina per data</Text>
+                  </Pressable>
+                ) : (
+                  <>
+                    <Pressable onPress={copySelected} hitSlop={8}>
+                      <Text style={[styles.selAction, { color: theme.toastText }]}>Copia</Text>
+                    </Pressable>
+                    <Pressable onPress={toggleSelectedForecast} hitSlop={8}>
+                      <Text style={[styles.selAction, { color: theme.toastText }]}>Non contare</Text>
+                    </Pressable>
+                    <Pressable onPress={deleteSelected} hitSlop={8}>
+                      <Text style={[styles.selAction, { color: theme.danger }]}>Elimina</Text>
+                    </Pressable>
+                  </>
+                )}
                 <Pressable onPress={() => setSelection(null)} hitSlop={8}>
                   <Text style={[styles.selAction, styles.selDone, { color: theme.orange }]}>Fine</Text>
                 </Pressable>

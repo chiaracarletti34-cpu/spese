@@ -95,3 +95,24 @@ export function dropGroup<L extends Movable>(items: ListItem<L>[], tag: string, 
   const n = rest.filter((b) => b.end <= at).length;
   return [...rest.slice(0, n), me, ...rest.slice(n)];
 }
+
+/** Righe in ordine di data (a parità resta l'ordine di prima): fisse, voci libere e ogni categoria per conto suo. Spazi e titoli non si muovono. */
+export function byDate<L extends Movable & { raw?: string; date: string }>(items: ListItem<L>[]): number[] {
+  const groups: L[][] = [[]];
+  let kind = '';
+  let tag: string | null = null;
+  for (const it of items) {
+    if (it.type === 'header') tag = it.tag;
+    if (it.type !== 'line') continue;
+    if (isFixed(it) || it.line.tag !== tag) tag = null;
+    const k = isFixed(it) ? 'fisse' : tag ? `#${tag}` : 'libere';
+    if (k !== kind) groups.push([]);
+    kind = k;
+    groups[groups.length - 1].push(it.line);
+  }
+  const blank = (l: L) => (l.raw ?? '').trim() === '';
+  return groups.flatMap((g) => {
+    const sorted = g.filter((l) => !blank(l)).sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+    return g.map((l) => (blank(l) ? l.id : sorted.shift()!.id));
+  });
+}

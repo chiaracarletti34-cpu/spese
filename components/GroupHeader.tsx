@@ -1,5 +1,5 @@
 // Titolo di una categoria ("#spesa"): tocco = cambio nome (o ci scrivo una data) e colore. Tocco sulla data = calendario.
-// Senza voci sotto si elimina come le righe: swipe a sinistra.
+// Swipe a sinistra come sulle righe: elimina la categoria con tutte le sue voci.
 import { useRef, useState } from 'react';
 import { Animated, PanResponder, Pressable, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
 import { formatEuro, formatShortDate } from '../lib/format';
@@ -18,7 +18,7 @@ interface Props {
   /** Data della categoria prevista ("#regali il 28"); null = nessuna. */
   date: string | null;
   onOpenDate: () => void;
-  /** Solo se non ha voci: swipe a sinistra per toglierla. */
+  /** Swipe a sinistra: via il titolo e tutte le voci sotto. */
   onDelete?: () => void;
   /** "Seleziona" attivo: tocco = scelgo (o lascio) tutta la categoria. */
   selecting?: boolean;
@@ -48,8 +48,9 @@ export function GroupHeader({ tag, total, approx, color, theme, onSave, onFocus,
   const { width } = useWindowDimensions();
   const x = useRef(new Animated.Value(0)).current;
   // Il PanResponder è creato una volta sola: le props aggiornate passano da qui.
-  const latest = useRef({ onDelete, width });
-  latest.current = { onDelete, width };
+  const canDelete = !selecting && draft === null ? onDelete : undefined;
+  const latest = useRef({ onDelete: canDelete, width });
+  latest.current = { onDelete: canDelete, width };
   const pan = useRef(
     PanResponder.create({
       onMoveShouldSetPanResponder: (_, g) => !!latest.current.onDelete && g.dx < -12 && Math.abs(g.dx) > Math.abs(g.dy) * 1.5,
@@ -71,7 +72,9 @@ export function GroupHeader({ tag, total, approx, color, theme, onSave, onFocus,
   ).current;
 
   return (
-    <Animated.View style={{ transform: [{ translateX: x }] }} {...pan.panHandlers}>
+    <View style={[styles.wrap, { backgroundColor: theme.danger }]}>
+    <Text style={styles.deleteLabel}>Elimina</Text>
+    <Animated.View style={{ backgroundColor: theme.bg, transform: [{ translateX: x }] }} {...pan.panHandlers}>
       <Pressable
         onPress={selecting ? onToggleSelect : open}
         onLongPress={(e) => onLongPress?.(e.nativeEvent.pageY)}
@@ -124,10 +127,13 @@ export function GroupHeader({ tag, total, approx, color, theme, onSave, onFocus,
         </View>
       )}
     </Animated.View>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
+  wrap: { justifyContent: 'center' },
+  deleteLabel: { position: 'absolute', right: 20, color: '#fff', fontWeight: '600', fontSize: 15 },
   head: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 20, paddingTop: 18, paddingBottom: 4, gap: 8 },
   dot: { width: 8, height: 8, borderRadius: 4 },
   selCircle: { width: 22, height: 22, borderRadius: 11, borderWidth: 1.5, marginRight: 2, alignItems: 'center', justifyContent: 'center' },
