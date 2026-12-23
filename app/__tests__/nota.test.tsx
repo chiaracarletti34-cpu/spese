@@ -875,3 +875,40 @@ describe('eliminati di recente', () => {
     expect(db.getLine(l.id)!.recurringId).toBeNull();
   });
 });
+
+describe('condividi il mese', () => {
+  const { Share } = require('react-native');
+  let sent: string[] = [];
+  let spy: any;
+  beforeEach(() => {
+    sent = [];
+    spy = jest.spyOn(Share, 'share').mockImplementation(async (c: any) => {
+      sent.push(c.message);
+      return { action: 'sharedAction' };
+    });
+  });
+  afterEach(() => spy.mockRestore());
+
+  test('come la nota, senza saldo, spazi e voci non contate; la data solo sulle previste', async () => {
+    await enter('saldo 500', 'luce 40 ogni mese', 'pizza 12', '**telefonare** a Marco', '', '#regali', 'libro 12', 'sciarpa 40 il 28', 'cinema 9 #svago');
+    db.setInForecast(db.listMonth(DIC).find((l) => l.description === 'cinema')!.id, false);
+    await tap('Dicembre');
+    await tap('Condividi');
+    expect(sent).toEqual([
+      'Dicembre 2026\n\nFISSE\nluce 40,00 €\n\npizza 12,00 €\ntelefonare a Marco\n\nREGALI\nlibro 12,00 €\nsciarpa 40,00 € (28/12)\n\nSpeso 64,00 €\nDa spendere 40,00 €',
+    ]);
+  });
+
+  test('il mese che guardo nel calendario, anche lontano: ci sono le fisse', async () => {
+    await enter('luce 40 ogni mese', 'netflix 12 ogni mese s.d.', 'viaggio 100-200 il 10/3/2027');
+    for (const _ of [1, 2, 3]) await tap('›');
+    await tap('Marzo');
+    await tap('Condividi');
+    expect(sent[0]).toBe('Marzo 2027\n\nFISSE\nluce 40,00 € (10/03)\nnetflix 12,00 €\n\nviaggio ≈ 100–200 € (10/03)\n\nDa spendere ≈ 252,00 €'.replace('\n\nDa', '\n\nSpeso 0,00 €\nDa'));
+  });
+});
+
+test('mese vuoto e fisse non ancora create', () => {
+  const { monthText } = require('../../lib/shareText');
+  expect(monthText({ y: 2027, m: 5 }, [])).toBe('Maggio 2027\n\nSpeso 0,00 €');
+});
