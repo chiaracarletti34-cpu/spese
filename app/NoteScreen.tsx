@@ -9,7 +9,7 @@ import { StatusBar } from 'expo-status-bar';
 import * as Clipboard from 'expo-clipboard';
 import {
   createRecurring, plannedForCalendar, setPositions, removeRecurrence, setDate, plannedFromIds, type CalendarItem, settleFixed, deleteBalances, deleteLine, ensureRecurring, listRecurring, stopRecurring, updateRecurring,
-  type RecurringRule, getSetting, setSetting, getLine, getRuleReminder, plannedOfRule, upcomingPlanned, setCheckbox, settlePlanned, setLineReminder, setRuleReminder, getTagColors, hasBalance, insertBalance, setInForecast, setTagColor, insertBlank, countsLow, setCountsLow, settleEstimates, renameTag, clearPosition, applyTagTitle, deleteTagTitle, getTagTitles, tagTitleDate, insertLine, setCreatedAt, listMonth, listMovements, monthSummaries, restoreLine, setExactAmount, setStatus,
+  type RecurringRule, getSetting, setSetting, getLine, getRuleReminder, plannedOfRule, upcomingPlanned, setCheckbox, settlePlanned, setLineReminder, setRuleReminder, getTagColors, hasBalance, insertBalance, setInForecast, setTagColor, insertBlank, setCountsLow, settleEstimates, renameTag, clearPosition, applyTagTitle, deleteTagTitle, getTagTitles, tagTitleDate, insertLine, setCreatedAt, listMonth, listMovements, monthSummaries, restoreLine, setExactAmount, setStatus,
   updateLine, type Line, type MonthSummary, setLineStyle, setRuleSchedule, nextDateOfRule, hasDeletedAfter, ruleDay, takeDropped, twinsOf, snapshotRule, startRuleFrom,
 } from '../db';
 import { AccountSheet } from '../components/AccountSheet';
@@ -80,7 +80,6 @@ export default function NoteScreen() {
   const [rules, setRules] = useState<RecurringRule[]>(() => listRecurring());
   const [fixedOpen, setFixedOpen] = useState(false);
   const [tagColors, setTagColors] = useState<Record<string, string>>(() => getTagColors());
-  const [lowEst, setLowEst] = useState(false); // stime "30-50": conto la più bassa
   const [tagTitles, setTagTitles] = useState<ReadonlyMap<string, string | null>>(new Map());
   const listRef = useRef<FlatList<ListItem<Line>>>(null);
   const inputRef = useRef<ComponentRef<typeof TextInput>>(null);
@@ -90,7 +89,6 @@ export default function NoteScreen() {
     settleFixed(todayIso());
     settlePlanned(todayIso()); // arrivato il giorno, una prevista conta come fatta
     settleEstimates();
-    setLowEst(countsLow(ymOfMonth(month)));
     setLines(listMonth(month));
     setTagTitles(getTagTitles(ymOfMonth(month)));
     setMovements(listMovements());
@@ -1246,7 +1244,6 @@ export default function NoteScreen() {
   };
 
   const totals = useMemo(() => monthTotals(lines), [lines]);
-  const hasRanges = lines.some((l) => l.kind === 'expense' && l.rangeCents !== null);
 
   /** Conto: salvo una riga "saldo" con la data di oggi; da lì partono i calcoli. */
   const saveAccount = (cents: number) => {
@@ -1396,6 +1393,10 @@ export default function NoteScreen() {
                 onMarkDone={() => markDone(item)}
                 onAmountText={(text) => changeAmount(item, text)}
                 onDateText={(text) => changeDate(item, text)}
+                onToggleLow={() => {
+                  setCountsLow(item, !item.low);
+                  reload();
+                }}
                 onEditDate={(text) => dateFromRow(item, text)}
                 onOpenDate={() => setDayPick({ mode: 'date', id: item.id, y: 0, start: item.date })}
                 noDate={item.recurringId !== null && noDayRules.has(item.recurringId)}
@@ -1441,20 +1442,9 @@ export default function NoteScreen() {
                   onSubmitEditing={submit}
                 />
                 {totals.estimated !== 0 && (
-                  // Con stime tipo "30-50": tocco = conto la più bassa o la più alta, per tutto il mese
-                  <Pressable
-                    disabled={!hasRanges}
-                    hitSlop={8}
-                    onPress={() => {
-                      setCountsLow(ymOfMonth(month), !lowEst);
-                      reload();
-                    }}
-                  >
-                    <Text style={[styles.estimated, { color: theme.faint }]}>
-                      di cui stimati: ≈ {formatEuro(totals.estimated)}
-                      {hasRanges ? ` · conto la più ${lowEst ? 'bassa' : 'alta'}` : ''}
-                    </Text>
-                  </Pressable>
+                  <Text style={[styles.estimated, { color: theme.faint }]}>
+                    di cui stimati: ≈ {formatEuro(totals.estimated)}
+                  </Text>
                 )}
                 {/* Toccare lo spazio vuoto porta il cursore sulla riga nuova, come in Note. */}
                 <Pressable style={styles.tapArea} onPress={() => inputRef.current?.focus()} />

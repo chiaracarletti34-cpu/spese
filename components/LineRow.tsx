@@ -44,6 +44,8 @@ interface Props {
   onOpenFixed?: () => void;
   /** Tocco sulla data: apre il calendario. */
   onOpenDate?: () => void;
+  /** Stima "30-50": tocco sotto la riga in modifica = conto la più bassa o la più alta. */
+  onToggleLow?: () => void;
   /** Data accanto alla riga in modifica: apre il calendario (testo attuale). */
   onEditDate?: (text: string) => void;
   /** Campanella accanto alla riga in modifica: avviso di questa spesa (testo attuale). */
@@ -185,7 +187,9 @@ export function LineRow(props: Props) {
     );
     // Riga vuota: campanella e ↻ solo quando ci scrivo qualcosa
     const canRepeat = (line.raw !== '' || draft.trim() !== '') && (line.kind === 'expense' || line.kind === 'income' || line.kind === 'note');
+    const range = line.kind === 'expense' ? line.rangeCents : null;
     content = (
+      <View>
       <View style={styles.editRow}>
         <View style={styles.flex}>{content}</View>
         {(line.kind === 'expense' || line.kind === 'income') && props.onEditDate && (
@@ -230,6 +234,14 @@ export function LineRow(props: Props) {
             <Text style={[styles.repeatIcon, { color: line.recurringId !== null ? theme.accent : theme.faint }]}>↻</Text>
           </Pressable>
         )}
+      </View>
+      {range && props.onToggleLow && (
+        <Pressable onPress={props.onToggleLow} hitSlop={8} style={styles.estimate}>
+          <Text style={[styles.date, { color: theme.secondary }]}>
+            {`stima: conto la più ${line.low ? 'bassa' : 'alta'}, ${formatNumber(line.low ? range[0] : range[1], true)} €`}
+          </Text>
+        </Pressable>
+      )}
       </View>
     );
   } else {
@@ -394,6 +406,7 @@ const styles = StyleSheet.create({
   amount: { fontSize: 17, fontVariant: ['tabular-nums'] },
   balanceText: { fontWeight: '600' },
   editRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  estimate: { alignSelf: 'flex-start', paddingBottom: 10 },
   flex: { flex: 1 },
   repeatBtn: { paddingHorizontal: 4, paddingVertical: 2 },
   repeatIcon: { fontSize: 18 },

@@ -78,7 +78,7 @@ beforeEach(async () => {
   jest.useFakeTimers({ now: NOW });
   db.initDb();
   (jest.requireMock('expo-sqlite') as any).__db
-    .exec('DELETE FROM lines; DELETE FROM recurring; DELETE FROM recurring_log; DELETE FROM tag_titles; DELETE FROM tag_colors; DELETE FROM settings;');
+    .exec('DELETE FROM lines; DELETE FROM recurring; DELETE FROM recurring_log; DELETE FROM tag_titles; DELETE FROM tag_colors;');
   root = createRoot();
   await run(() => root.render(<NoteScreen />));
 });
@@ -222,34 +222,55 @@ describe('data su qualsiasi riga', () => {
   });
 });
 
-describe('stime: cifra più bassa o più alta', () => {
+describe('stime: cifra più bassa o più alta, riga per riga', () => {
   const spent = (m = DIC) => db.monthSummaries().find((x) => x.ym === `${m.y}-${String(m.m).padStart(2, '0')}`)?.spent;
-  const foot = () => texts(root.container).match(/di cui stimati[^c]*(conto la più (alta|bassa))?/)?.[0].replace(/\s+/g, ' ');
+  const foot = () => texts(root.container).match(/di cui stimati: ≈ [\d.,]+/)?.[0].replace(/\s+/g, ' ');
+  const GEN = { y: 2027, m: 1 };
 
-  test('toccando la scritta cambia per tutto il mese, anche per le voci nuove, e si torna indietro', async () => {
-    await enter('cena 30-50', 'pizza 12');
-    expect(spent()).toBe(6200);
-    expect(foot()).toBe('di cui stimati: ≈ 50,00 € · conto la più alta');
-    await tap('di cui stimati');
-    expect(spent()).toBe(4200);
-    expect(foot()).toBe('di cui stimati: ≈ 30,00 € · conto la più bassa');
+  test('ogni riga ha la sua scelta; il totale in fondo le somma tutte', async () => {
+    await enter('libri 30-50', 'abbonamento 20-25', 'pizza 12');
+    expect([foot(), spent()]).toEqual(['di cui stimati: ≈ 75,00', 8700]);
+    await tap('libri');
+    await tap('stima: conto la più alta, 50 €');
+    expect([foot(), spent()]).toEqual(['di cui stimati: ≈ 55,00', 6700]);
     await enter('scarpe 60-90 il 28');
-    expect(spent()).toBe(10200);
-    await tap('di cui stimati');
-    expect(spent()).toBe(15200);
+    expect(spent()).toBe(15700);
+    await tap('stima: conto la più bassa, 30 €');
+    expect(spent()).toBe(17700);
   });
 
-  test('gli altri mesi non cambiano, e il saldo segue la scelta', async () => {
-    await enter('saldo 500', 'cena 30-50', 'viaggio 100-200 il 10 gennaio');
-    await tap('di cui stimati');
-    expect(spent()).toBe(3000);
-    expect(spent({ y: 2027, m: 1 })).toBe(20000);
+  test('il saldo segue la scelta', async () => {
+    await enter('saldo 500', 'libri 30-50');
+    await tap('libri');
+    await tap('stima:');
     const { balanceAt } = require('../../lib/balance');
     expect(balanceAt(db.listMovements(), '2026-12-31', true).value).toBe(47000);
   });
 
-  test('con una sola cifra stimata la scritta resta com\'era', async () => {
+  test('modificando la riga la scelta resta', async () => {
+    await enter('libri 30-50');
+    await tap('libri');
+    await tap('stima:');
+    const field = () => inst().find((i) => i.props.submitBehavior === 'blurAndSubmit');
+    await run(() => field().props.onChangeText('libri usati 20-60'));
+    await run(() => field().props.onBlur({}));
+    expect(spent()).toBe(2000);
+  });
+
+  test('una fissa cambia da quel mese in poi', async () => {
+    await enter('luce 40-60 ogni mese');
+    expect([spent(), spent(GEN)]).toEqual([6000, 6000]);
+    await tap('luce');
+    await tap('stima:');
+    expect([spent(), spent(GEN)]).toEqual([4000, 4000]);
+    db.ensureRecurring('2027-03');
+    db.settleEstimates();
+    expect(spent({ y: 2027, m: 3 })).toBe(4000);
+  });
+
+  test('con una sola cifra stimata non c\'è niente da scegliere', async () => {
     await enter('cena ~30');
-    expect(foot()).toBe('di cui stimati: ≈ 30,00 €');
+    await tap('cena');
+    expect(texts(root.container)).not.toContain('stima:');
   });
 });

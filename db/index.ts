@@ -35,6 +35,8 @@ export interface Line {
   pos?: number | null;
   /** Giorno scelto a mano dal calendario: non segue più la data della categoria. */
   ownDate?: boolean;
+  /** Stima "30-50": conto la più bassa (di base la più alta). */
+  low?: boolean;
 }
 
 interface Row {
@@ -50,12 +52,13 @@ interface Row {
   checkbox?: number | null;
   pos?: number | null;
   own_date?: number | null;
+  low?: number | null;
 }
 
 const db = SQLite.openDatabaseSync('spese.db');
 
 // La 15 è stata usata per una prova poi tolta: dalla 14 si passa alla 16.
-const SCHEMA_VERSION = 17;
+const SCHEMA_VERSION = 18;
 
 export function initDb() {
   const v = db.getFirstSync<{ user_version: number }>('PRAGMA user_version')?.user_version ?? 0;
@@ -176,6 +179,15 @@ export function initDb() {
     // v17: giorno scelto a mano su una voce: vince sulla data della categoria
     db.execSync('ALTER TABLE lines ADD COLUMN own_date INTEGER NOT NULL DEFAULT 0;');
   }
+  if (v < 18) {
+    // v18: stima bassa o alta riga per riga (prima era una scelta sola per tutto il mese: la porto sulle sue righe)
+    db.execSync(`
+      ALTER TABLE lines ADD COLUMN low INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE recurring ADD COLUMN low INTEGER NOT NULL DEFAULT 0;
+      UPDATE lines SET low = 1 WHERE 'low:' || substr(date, 1, 7) IN (SELECT key FROM settings WHERE value = '1');
+      DELETE FROM settings WHERE key LIKE 'low:%';
+    `);
+  }
   if (v < SCHEMA_VERSION) db.execSync(`PRAGMA user_version = ${SCHEMA_VERSION};`);
 }
 
@@ -196,6 +208,7 @@ const toLine = (r: Row): Line => ({
   checkbox: r.checkbox ?? null,
   pos: r.pos ?? null,
   ownDate: r.own_date === 1,
+  low: r.low === 1,
   status: r.status as Status,
   notificationId: r.notification_id,
   createdAt: r.created_at,
@@ -257,10 +270,10 @@ export function deleteLine(id: number) {
 /** Rimette una riga eliminata con lo stesso id (per "Annulla"). */
 export function restoreLine(l: Line) {
   db.runSync(
-    `INSERT INTO lines (id, raw, kind, description, amount_cents, is_estimate, range_lo, range_hi, date, tag, status, notification_id, created_at, in_forecast, recurring_id, pos, own_date)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO lines (id, raw, kind, description, amount_cents, is_estimate, range_lo, range_hi, date, tag, status, notification_id, created_at, in_forecast, recurring_id, pos, own_date, low)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     l.id, l.raw, l.kind, l.description, l.amountCents, l.isEstimate ? 1 : 0,
-    l.rangeCents?.[0] ?? null, l.rangeCents?.[1] ?? null, l.date, l.tag, l.status, l.notificationId, l.createdAt, l.inForecast ? 1 : 0, l.recurringId, l.pos ?? null, l.ownDate ? 1 : 0,
+    l.rangeCents?.[0] ?? null, l.rangeCents?.[1] ?? null, l.date, l.tag, l.status, l.notificationId, l.createdAt, l.inForecast ? 1 : 0, l.recurringId, l.pos ?? null, l.ownDate ? 1 : 0, l.low ? 1 : 0,
   );
   if (l.style) setLineStyle(l.id, l.style);
 }
@@ -510,12 +523,14 @@ export interface RecurringRule {
   unit: Unit;
   /** Per le settimanali: il primo giorno. */
   startDate: string | null;
+  /** Stima "30-50": conto la più bassa. */
+  low?: boolean;
 }
 
 interface RuleRow {
   id: number; raw: string; kind: string; description: string; amount_cents: number; is_estimate: number;
   range_lo: number | null; range_hi: number | null; tag: string | null; day: number; start_ym: string;
-  every: number; unit?: string | null; start_date?: string | null;
+  every: number; unit?: string | null; start_date?: string | null; low?: number | null;
 }
 
 const toRule = (r: RuleRow): RecurringRule => ({
@@ -532,6 +547,7 @@ const toRule = (r: RuleRow): RecurringRule => ({
   every: r.every ?? 1,
   unit: r.unit === 'week' || r.unit === 'day' ? r.unit : 'month',
   startDate: r.start_date ?? null,
+  low: r.low === 1,
 });
 
 /** Spese fisse attive, per giorno del mese. */
@@ -590,10 +606,10 @@ export function ensureRecurring(upTo: string): number[] {
       for (const { key, date } of ruleOccurrences(r, upTo)) {
         if (done.has(key)) continue;
         const res = db.runSync(
-          `INSERT INTO lines (raw, kind, description, amount_cents, is_estimate, range_lo, range_hi, date, tag, status, created_at, recurring_id)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'planned', ?, ?)`,
+          `INSERT INTO lines (raw, kind, description, amount_cents, is_estimate, range_lo, range_hi, date, tag, status, created_at, recurring_id, low)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'planned', ?, ?, ?)`,
           instanceRaw(r), r.kind, r.description, r.kind === 'note' ? null : r.amountCents, r.isEstimate ? 1 : 0,
-          r.rangeCents?.[0] ?? null, r.rangeCents?.[1] ?? null, date, r.tag, now, r.id,
+          r.rangeCents?.[0] ?? null, r.rangeCents?.[1] ?? null, date, r.tag, now, r.id, r.low ? 1 : 0,
         );
         db.runSync('INSERT OR IGNORE INTO recurring_log (recurring_id, ym) VALUES (?, ?)', r.id, key);
         created.push(res.lastInsertRowId);
@@ -704,21 +720,25 @@ export function setSetting(key: string, value: string) {
   db.runSync('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value', key, value);
 }
 
-// ---------- Stime "30-50": conta la più alta o la più bassa, mese per mese ----------
+// ---------- Stime "30-50": ogni riga conta la più alta (di base) o la più bassa ----------
 
-/** In questo mese ("2026-12") delle stime conto la cifra più bassa? Di base la più alta. */
-export const countsLow = (ym: string) => getSetting(`low:${ym}`) === '1';
-
-export function setCountsLow(ym: string, low: boolean) {
-  setSetting(`low:${ym}`, low ? '1' : '0');
+/** Cambia la cifra che conta per questa riga. Una fissa cambia da questo mese in poi. */
+export function setCountsLow(l: Line, low: boolean) {
+  const v = low ? 1 : 0;
+  db.withTransactionSync(() => {
+    db.runSync('UPDATE lines SET low = ? WHERE id = ?', v, l.id);
+    if (l.recurringId !== null) {
+      db.runSync('UPDATE recurring SET low = ? WHERE id = ?', v, l.recurringId);
+      db.runSync('UPDATE lines SET low = ? WHERE recurring_id = ? AND date >= ?', v, l.recurringId, l.date);
+    }
+  });
   settleEstimates();
 }
 
-/** Ogni spesa "30-50" conta come scelto per il suo mese, anche se è nuova o arriva da un altro mese. */
+/** Ogni spesa "30-50" conta la cifra scelta, anche se l'ho appena scritta o modificata. */
 export function settleEstimates() {
   db.runSync(
-    `UPDATE lines SET amount_cents = CASE
-       WHEN 'low:' || substr(date, 1, 7) IN (SELECT key FROM settings WHERE value = '1') THEN range_lo ELSE range_hi END
+    `UPDATE lines SET amount_cents = CASE WHEN low = 1 THEN range_lo ELSE range_hi END
      WHERE kind = 'expense' AND range_lo IS NOT NULL AND range_hi IS NOT NULL`,
   );
 }
