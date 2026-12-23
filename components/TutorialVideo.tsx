@@ -1,4 +1,4 @@
-// Il video che mostra come funziona l'app: a tutto schermo, parte da solo, "Fine" lo chiude. Sta dentro l'app, va anche senza internet.
+// Il video che mostra come funziona l'app: parte da solo; "Fine" o trascinarlo in basso (iPhone) lo chiude. Sta dentro l'app, va anche senza internet.
 import { useVideoPlayer, VideoView } from 'expo-video';
 import { Modal, Pressable, StyleSheet, Text } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
@@ -12,7 +12,7 @@ export function TutorialVideo({ theme, onClose }: { theme: Theme; onClose: () =>
     p.play();
   });
   return (
-    <Modal visible animationType="fade" presentationStyle="fullScreen" onRequestClose={onClose}>
+    <Modal visible animationType="slide" presentationStyle="pageSheet" onRequestClose={onClose}>
       <SafeAreaProvider>
         <SafeAreaView style={styles.screen}>
           <Pressable onPress={onClose} hitSlop={12} style={styles.close}>

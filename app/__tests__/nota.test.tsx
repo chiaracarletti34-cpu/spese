@@ -1057,6 +1057,13 @@ describe('tutorial guidato', () => {
     await tap('Fine');
     expect(shown()).toBe(false);
     expect(see()).toContain('Scrivere una spesa');
+    // trascinato in basso (iPhone) o tasto indietro (Android): chiude solo il video, non il calendario
+    await tap('Guarda il video');
+    const sheet = (root.container.queryAll((i: any) => typeof i.props?.onRequestClose === 'function') as any[]).pop();
+    expect(sheet.props.presentationStyle).toBe('pageSheet');
+    await run(() => sheet.props.onRequestClose({ nativeEvent: {} }));
+    expect(shown()).toBe(false);
+    expect(see()).toContain('Scrivere una spesa');
   });
 
   test('nota vuota: prima fa scrivere una voce da spostare', async () => {
