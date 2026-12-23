@@ -111,3 +111,14 @@ export function bottomTag<L extends Groupable>(items: ListItem<L>[]): string | n
   }
   return tag;
 }
+
+/** Quello che si vede: delle categorie chiuse resta solo il titolo. */
+export function hideClosed<L extends Groupable>(items: ListItem<L>[], closed: ReadonlySet<string>): ListItem<L>[] {
+  let under: string | null = null;
+  return items.filter((it) => {
+    if (it.type === 'header') under = it.tag;
+    if (it.type !== 'line') return true;
+    if (it.line.recurringId != null || it.line.tag !== under) under = null;
+    return under === null || !closed.has(under);
+  });
+}

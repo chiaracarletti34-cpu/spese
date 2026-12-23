@@ -80,7 +80,7 @@ beforeEach(async () => {
   jest.useFakeTimers({ now: NOW });
   db.initDb();
   (jest.requireMock('expo-sqlite') as any).__db
-    .exec('DELETE FROM lines; DELETE FROM recurring; DELETE FROM recurring_log; DELETE FROM tag_titles; DELETE FROM tag_colors;');
+    .exec('DELETE FROM lines; DELETE FROM recurring; DELETE FROM recurring_log; DELETE FROM tag_titles; DELETE FROM tag_colors; DELETE FROM settings;');
   root = createRoot();
   await run(() => root.render(<NoteScreen />));
 });
@@ -758,5 +758,58 @@ describe('elenco delle fisse', () => {
     expect(db.listMonth(DIC).map((l) => l.description)).toEqual(['luce']);
     expect(db.listMonth(JAN).map((l) => l.description)).toEqual(['luce']);
     expect(db.listRecurring()).toHaveLength(1);
+  });
+});
+
+describe('categoria chiusa', () => {
+  const byLabel = (l: string) => root.container.queryAll((i: any) => i.props?.accessibilityLabel === l) as any[];
+  const chevron = (l: string, n = 0) => run(() => byLabel(l)[n].props.onClick({ stopPropagation() {}, nativeEvent: {} }));
+  const has = (t: string) => texts(root.container).includes(t);
+  const start = async () => {
+    await enter('pizza 12', '#regali', 'libro 12', 'sciarpa 40', '#casa', 'sedia 30');
+    await chevron('Chiudi la categoria', 0);
+  };
+
+  test('restano titolo e totale, i conti non cambiano, e ogni mese ha la sua scelta', async () => {
+    await start();
+    expect([has('libro'), has('sciarpa'), has('sedia'), has('Regali52,00')]).toEqual([false, false, true, true]);
+    expect(has('Speso94,00')).toBe(true);
+    await tap('›');
+    await enter('fiori 9 #regali');
+    expect(has('fiori')).toBe(true);
+    await tap('‹');
+    expect(has('libro')).toBe(false);
+    await chevron('Apri la categoria');
+    expect(has('libro')).toBe(true);
+  });
+
+  test('senza voci sotto non c\'è la freccina', async () => {
+    await enter('#regali');
+    expect(byLabel('Chiudi la categoria')).toHaveLength(0);
+  });
+
+  test('se ci scrivo dentro si riapre', async () => {
+    await start();
+    await enter('tazza 8 #regali');
+    expect([has('tazza'), has('libro')]).toEqual([true, true]);
+  });
+
+  test('cambiando nome resta chiusa', async () => {
+    await start();
+    await editTitle('Regali', 'Natale');
+    expect([has('Natale'), has('libro')]).toEqual([true, false]);
+  });
+
+  test('riordino e spostamenti tengono anche le voci nascoste al loro posto', async () => {
+    await start();
+    // sotto il titolo chiuso = in fondo a regali
+    await hold('sedia');
+    await tap('Riordina');
+    expect(note()).toEqual(['pizza', 'REGALI', 'libro', 'sciarpa', 'CASA', 'sedia']);
+    await dragTo('pizza', 'REGALI');
+    expect(note()).toEqual(['REGALI', 'libro', 'sciarpa', 'pizza', 'CASA', 'sedia']);
+    expect(has('pizza')).toBe(false);
+    await dragTo('Regali', 'sedia');
+    expect(note()).toEqual(['CASA', 'sedia', 'REGALI', 'libro', 'sciarpa', 'pizza']);
   });
 });

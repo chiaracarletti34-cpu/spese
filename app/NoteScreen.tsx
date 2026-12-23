@@ -8,7 +8,7 @@ import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import { StatusBar } from 'expo-status-bar';
 import * as Clipboard from 'expo-clipboard';
 import {
-  createRecurring, plannedForCalendar, setPositions, removeRecurrence, setDate, plannedFromIds, type CalendarItem, settleFixed, deleteBalances, deleteLine, moveLines, snapshot, restoreSnapshot, ensureRecurring, listRecurring, stopRecurring, updateRecurring,
+  createRecurring, plannedForCalendar, setPositions, removeRecurrence, setDate, plannedFromIds, type CalendarItem, settleFixed, deleteBalances, deleteLine, getClosedTags, setTagClosed, moveLines, snapshot, restoreSnapshot, ensureRecurring, listRecurring, stopRecurring, updateRecurring,
   type RecurringRule, getSetting, setSetting, getLine, getRuleReminder, plannedOfRule, upcomingPlanned, setCheckbox, settlePlanned, setLineReminder, setRuleReminder, getTagColors, hasBalance, insertBalance, setInForecast, setTagColor, insertBlank, setCounts, settleEstimates, renameTag, clearPosition, clearTag, applyTagTitle, deleteTagTitle, getTagTitles, tagTitleDate, insertLine, setCreatedAt, listMonth, listMovements, monthSummaries, restoreLine, setExactAmount, setStatus,
   updateLine, type Line, type MonthSummary, setLineStyle, setRuleSchedule, nextDateOfRule, hasDeletedAfter, ruleDay, takeDropped, twinsOf, snapshotRule, startRuleFrom,
 } from '../db';
@@ -50,7 +50,7 @@ import { stripMarks } from '../lib/rich';
 const BAR_H = 47;
 import { followsTitle, isFixedTitle, parseTagTitle, parseTitleEdit, type TagTitle } from '../lib/tagTitle';
 import { isBlank } from '../lib/blank';
-import { bottomTag, groupLines, tagLabel, type ListItem } from '../lib/tags';
+import { bottomTag, groupLines, hideClosed, tagLabel, type ListItem } from '../lib/tags';
 import { useTheme } from '../lib/theme';
 
 interface ToastState { message: string; actionLabel?: string; onAction?: () => void }
@@ -82,6 +82,7 @@ export default function NoteScreen() {
   const [rules, setRules] = useState<RecurringRule[]>(() => listRecurring());
   const [fixedOpen, setFixedOpen] = useState(false);
   const [tagColors, setTagColors] = useState<Record<string, string>>(() => getTagColors());
+  const [closedTags, setClosedTags] = useState<ReadonlySet<string>>(new Set());
   const [tagTitles, setTagTitles] = useState<ReadonlyMap<string, string | null>>(new Map());
   const listRef = useRef<FlatList<ListItem<Line>>>(null);
   const inputRef = useRef<ComponentRef<typeof TextInput>>(null);
@@ -131,6 +132,7 @@ export default function NoteScreen() {
     settleEstimates();
     setLines(listMonth(month));
     setTagTitles(getTagTitles(ymOfMonth(month)));
+    setClosedTags(getClosedTags(ymOfMonth(month)));
     setMovements(listMovements());
   }, [month]);
   const reload = useCallback(() => {
@@ -208,14 +210,29 @@ export default function NoteScreen() {
 
   useEffect(() => {
     if (highlightId === null) return;
-    const index = items.findIndex((it) => it.type === 'line' && it.line.id === highlightId);
-    if (index < 0) return;
+    const index = hideClosed(items, closedTags).filter((it) => it.type !== 'fixedHeader')
+      .findIndex((it) => it.type === 'line' && it.line.id === highlightId);
+    if (index < 0) {
+      // È dentro una categoria chiusa: la riapro
+      const l = lines.find((x) => x.id === highlightId);
+      if (l?.tag && closedTags.has(l.tag)) reveal(l.tag);
+      return;
+    }
     requestAnimationFrame(() => listRef.current?.scrollToIndex({ index, viewPosition: 0.4, animated: true }));
     const t = setTimeout(() => setHighlightId(null), 2500);
     return () => clearTimeout(t);
-  }, [highlightId, items]);
+  }, [highlightId, items, closedTags]);
 
-  /** Se la riga è finita in un altro mese, lo dico (altrimenti sembra sparita). */
+  /** Freccina del titolo: chiude o riapre la categoria in questo mese. */
+  const toggleClosed = (tag: string, closed: boolean) => {
+    setTagClosed(ymOfMonth(month), tag, closed);
+    setClosedTags(getClosedTags(ymOfMonth(month)));
+  };
+  /** Ci sto scrivendo dentro (o ci cerco una riga): se è chiusa si riapre. */
+  const reveal = (tag: string | null) => {
+    if (tag && getClosedTags(ymOfMonth(month)).has(tag)) toggleClosed(tag, false);
+  };
+
   /** Riga finita in un altro mese: lo dico, con "Annulla" per rimetterla com'era (se mi sono sbagliata). */
   const notifyIfMoved = useCallback((date: string, undo?: () => void) => {
     const m = monthOf(date);
@@ -467,11 +484,20 @@ export default function NoteScreen() {
   });
   const [scrollOn, setScrollOn] = useState(true);
   // La scritta "FISSE" sopra le fisse non serve: le fisse si riconoscono dal ↻ blu e stanno in alto.
-  const listData = useMemo(() => items.filter((it) => it.type !== 'fixedHeader'), [items]);
-  const lineOrder = useMemo(
-    () => items.filter((it) => it.type === 'line').map((it) => (it as { line: Line }).line.id),
-    [items],
-  );
+  const fullData = useMemo((): ListItem<Line>[] => items.filter((it) => it.type !== 'fixedHeader'), [items]);
+  // Quello che si vede: delle categorie chiuse solo il titolo
+  const listData = useMemo(() => hideClosed(fullData, closedTags), [fullData, closedTags]);
+  const lineOrder = useMemo(() => listData.flatMap((it) => (it.type === 'line' ? [it.line.id] : [])), [listData]);
+  /** Da un punto di quello che si vede al punto giusto della nota intera: sotto una categoria chiusa = in fondo a lei. */
+  const inFull = (after: number) => {
+    if (after < 0) return after;
+    const it = listData[after];
+    let i = fullData.indexOf(it);
+    if (it.type === 'header' && closedTags.has(it.tag)) {
+      for (let n = fullData[i + 1]; n?.type === 'line' && n.line.recurringId === null && n.line.tag === it.tag; n = fullData[i + 1]) i++;
+    }
+    return i;
+  };
 
   const startDrag = (id: number) => {
     setEditingId(null);
@@ -553,7 +579,7 @@ export default function NoteScreen() {
     const d = lift.current;
     Object.assign(d, { active: true, moved: false, id: line?.id ?? 0, tag, y: pageY, h: 44, after: null, pos: new Map() });
     setScrollOn(false);
-    setLifted({ line, tag, ids: new Set(line ? movingWith(listData, line.id, selection ?? NONE).map((l) => l.id) : groupIds(tag!)) });
+    setLifted({ line, tag, ids: new Set(line ? movingWith(fullData, line.id, selection ?? NONE).map((l) => l.id) : groupIds(tag!)) });
     setDropAfter(null);
     requestAnimationFrame(() => {
       if (!d.active) return;
@@ -599,7 +625,7 @@ export default function NoteScreen() {
 
   /** Categoria intera in un altro punto della nota. */
   const moveGroup = (tag: string, after: number) => {
-    const blocks = dropGroup(listData, tag, after);
+    const blocks = dropGroup(fullData, tag, inFull(after));
     if (!blocks) return;
     const date = parseLine('', new Date(), month).date;
     const ids: number[] = [];
@@ -634,8 +660,8 @@ export default function NoteScreen() {
       if (drop && d.after !== null) moveGroup(d.tag, d.after);
       return;
     }
-    const moving = movingWith(listData, d.id, selection ?? NONE);
-    const to = drop && d.after !== null ? dropLines(listData, moving, d.after) : null;
+    const moving = movingWith(fullData, d.id, selection ?? NONE);
+    const to = drop && d.after !== null ? dropLines(fullData, moving, inFull(d.after)) : null;
     if (!to) return;
     const ym = ymOfMonth(month);
     const today = todayIso();
@@ -1027,6 +1053,7 @@ export default function NoteScreen() {
       deleteLine(l.id);
     });
     deleteTagTitle(ymOfMonth(month), tag);
+    setTagClosed(ymOfMonth(month), tag, false);
     if (openTag.current?.tag === tag) openTag.current = null;
     reload();
     const n = gone.filter((l) => !isBlank(l)).length;
@@ -1040,7 +1067,7 @@ export default function NoteScreen() {
   /** "Riordina" (per data): tutto il mese, ogni categoria per conto suo. */
   const sortByDate = () => {
     const before = snapshot();
-    setPositions(byDate(listData));
+    setPositions(byDate(fullData));
     setSelection(null);
     reload();
     showToast({ message: 'In ordine di data', actionLabel: 'Annulla', onAction: () => putBack(before) });
@@ -1122,6 +1149,7 @@ export default function NoteScreen() {
   const applyTitle = (t: TagTitle): ToastState => {
     const today = todayIso();
     openFixed.current = null;
+    reveal(t.tag);
     const had = getTagTitles(ymOfMonth(month)).get(t.tag) ?? null;
     const { changed, undo } = applyTagTitle(ymOfMonth(month), t, today);
     // Titolo che c'era già più su: quello che scrivo adesso va comunque lì sotto
@@ -1189,6 +1217,7 @@ export default function NoteScreen() {
     else if (p.kind !== 'balance') p = { ...p, tag: tagAbove() };
     p = withTitleDate(p);
     const id = insertLine(p, statusForNew(p, todayIso()));
+    if (sameMonth(monthOf(p.date), month)) reveal(p.tag);
     if (!p.tag && p.kind !== 'balance') {
       // Riga libera sotto spazi o categorie: tiene il posto in cui l'ho scritta
       const now = linesOf(shownNow());
@@ -1402,7 +1431,10 @@ export default function NoteScreen() {
       startFixedFrom(line, p.date, undoFixed);
       return;
     }
-    if (p.tag && p.tag !== line.tag) clearPosition(line.id);
+    if (p.tag && p.tag !== line.tag) {
+      clearPosition(line.id);
+      reveal(p.tag);
+    }
     updateLine(line.id, p, moved ? statusForNew(p, todayIso()) : statusAfterEdit(line, p, todayIso()));
     if (p.kind === 'balance') setHasAccount(true);
     if (p.time) {
@@ -1462,6 +1494,7 @@ export default function NoteScreen() {
       deleteLine(row.id);
       reload();
     } else remove(row);
+    if (above && above.recurringId === null) reveal(above.tag);
     setEditingId(above?.id ?? null);
     if (above) keepVisible(above.id);
   };
@@ -1471,6 +1504,7 @@ export default function NoteScreen() {
     const its = shownNow();
     const last = its[its.length - 1];
     if (last?.type !== 'line') return;
+    if (last.line.recurringId === null) reveal(last.line.tag);
     setEditingId(last.line.id);
     keepVisible(last.line.id);
   };
@@ -1715,6 +1749,8 @@ export default function NoteScreen() {
                     selected={groupIds(it.tag).length > 0 && groupIds(it.tag).every((id) => selection?.has(id))}
                     onToggleSelect={() => toggleGroup(it.tag)}
                     onLongPress={(y) => startLift(it.tag, y)}
+                    closed={closedTags.has(it.tag)}
+                    onToggleClosed={it.empty ? undefined : () => toggleClosed(it.tag, !closedTags.has(it.tag))}
                     onFocus={() => (activeInput.current = null)}
                   />
                   {mark}

@@ -24,11 +24,14 @@ interface Props {
   selecting?: boolean;
   selected?: boolean;
   onToggleSelect?: () => void;
+  /** Categoria chiusa: si vede solo il titolo. Freccina = chiudi o riapri (manca se sotto non c'è niente). */
+  closed?: boolean;
+  onToggleClosed?: () => void;
   /** Pressione lunga: trascino tutta la categoria. */
   onLongPress?: (pageY: number) => void;
 }
 
-export function GroupHeader({ tag, total, approx, color, theme, onSave, onFocus, date, onOpenDate, onDelete, selecting, selected, onToggleSelect, onLongPress }: Props) {
+export function GroupHeader({ tag, total, approx, color, theme, onSave, onFocus, date, onOpenDate, onDelete, selecting, selected, onToggleSelect, onLongPress, closed, onToggleClosed }: Props) {
   // Testo in modifica; null = non sto modificando
   const [draft, setDraft] = useState<string | null>(null);
   const start = `${tagLabel(tag)}${date ? ` ${formatShortDate(date)}` : ''}`;
@@ -109,6 +112,11 @@ export function GroupHeader({ tag, total, approx, color, theme, onSave, onFocus,
             <Text style={[styles.date, { color: theme.orange }]}>{formatShortDate(date)}</Text>
           </Pressable>
         )}
+        {draft === null && onToggleClosed && (
+          <Pressable onPress={onToggleClosed} hitSlop={14} style={styles.chevronBox} accessibilityLabel={closed ? 'Apri la categoria' : 'Chiudi la categoria'}>
+            <View style={[styles.chevron, closed ? styles.chevronClosed : styles.chevronOpen, { borderColor: theme.faint }]} />
+          </Pressable>
+        )}
         {draft === null && <View style={styles.space} />}
         <Text style={[styles.total, { color: theme.secondary }]}>
           {approx ? '≈ ' : ''}{formatEuro(total)}
@@ -141,6 +149,10 @@ const styles = StyleSheet.create({
   title: { flexShrink: 1, fontSize: 15, fontWeight: '700', textTransform: 'uppercase', letterSpacing: 0.6 },
   input: { flex: 1, padding: 0 },
   date: { fontSize: 13 },
+  chevronBox: { width: 16, height: 16, alignItems: 'center', justifyContent: 'center' },
+  chevron: { width: 8, height: 8, borderRightWidth: 2, borderBottomWidth: 2 },
+  chevronOpen: { transform: [{ translateY: -2 }, { rotate: '45deg' }] },
+  chevronClosed: { transform: [{ translateX: -2 }, { rotate: '-45deg' }] },
   space: { flex: 1 },
   total: { fontSize: 15, fontVariant: ['tabular-nums'] },
   palette: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, paddingHorizontal: 20, paddingVertical: 10 },

@@ -495,8 +495,10 @@ export function renameTag(from: string, to: string, color: string): () => void {
     }
     db.runSync('DELETE FROM tag_colors WHERE tag = ?', from);
     if (!merging) setTagColor(to, color);
+    renameClosed(from, to);
   });
   return () => db.withTransactionSync(() => {
+    renameClosed(to, from);
     for (const l of lines) db.runSync('UPDATE lines SET raw = ?, tag = ? WHERE id = ?', l.raw, from, l.id);
     for (const r of rules) db.runSync('UPDATE recurring SET raw = ?, tag = ? WHERE id = ?', r.raw, from, r.id);
     db.runSync('DELETE FROM tag_titles WHERE tag IN (?, ?)', from, to);
@@ -756,6 +758,29 @@ export function settleEstimates() {
             ELSE range_hi END
      WHERE kind IN ('expense', 'income') AND range_lo IS NOT NULL AND range_hi IS NOT NULL`,
   );
+}
+
+// ---------- Categorie chiuse: si vede solo il titolo, mese per mese. Non tocca i conti. ----------
+
+export function getClosedTags(ym: string): ReadonlySet<string> {
+  return new Set(JSON.parse(getSetting(`closed:${ym}`) ?? '[]') as string[]);
+}
+
+export function setTagClosed(ym: string, tag: string, closed: boolean) {
+  const tags = new Set(getClosedTags(ym));
+  if (closed) tags.add(tag);
+  else tags.delete(tag);
+  setSetting(`closed:${ym}`, JSON.stringify([...tags]));
+}
+
+/** La categoria ha cambiato nome: dov'era chiusa resta chiusa. */
+function renameClosed(from: string, to: string) {
+  for (const { key } of db.getAllSync<{ key: string }>("SELECT key FROM settings WHERE key LIKE 'closed:%'")) {
+    const ym = key.slice('closed:'.length);
+    if (!getClosedTags(ym).has(from)) continue;
+    setTagClosed(ym, from, false);
+    setTagClosed(ym, to, true);
+  }
 }
 
 export interface CalendarItem { ym: string; day: number; description: string; amountCents: number; isEstimate: boolean }
