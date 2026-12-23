@@ -39,6 +39,7 @@ import { formatEuro, formatLineAmount, formatMonth, formatNumber, formatShortDat
 import { TourBubble } from '../components/TourBubble';
 import { lessonAtOpening, setTourTarget, startLesson, tourActive, tourDid } from '../lib/tour';
 import { cancelReminder, onReminderOpened, resyncAll, syncReminder } from '../lib/notifications';
+import { coveredBottom } from '../lib/keyboard';
 import { rawWithAmount } from '../lib/reminder';
 import { parseLine, type MonthRef, type ParsedLine } from '../lib/parser';
 import { byDate, clampGroup, clampSlot, dropGroup, dropLines, movingWith, withoutTag } from '../lib/reorder';
@@ -73,7 +74,12 @@ export default function NoteScreen() {
   const [draft, setDraft] = useState('');
   const [editingId, setEditingId] = useState<number | null>(null);
   const [toast, setToast] = useState<ToastState | null>(null);
-  const [keyboardHeight, setKeyboardHeight] = useState(0);
+  // Tastiera aperta (keyboardUp) e quanto copre in fondo (keyboardHeight): sopra ci sta la barra B I U S
+  const [keyboard, setKeyboard] = useState<number | null>(null);
+  const keyboardUp = keyboard !== null;
+  const rootBox = useRef<ComponentRef<typeof View>>(null);
+  const [box, setBox] = useState({ w: 0, h: 0, full: 0 }); // full = altezza senza tastiera
+  const keyboardHeight = keyboard === null ? 0 : coveredBottom({ ios: Platform.OS === 'ios', keyboard, inset: insets.bottom, full: box.full, now: box.h });
   const [highlightId, setHighlightId] = useState<number | null>(null);
   const [movements, setMovements] = useState<Movement[]>([]);
   const [calendarOpen, setCalendarOpen] = useState(false);
@@ -166,10 +172,9 @@ export default function NoteScreen() {
   }, [load]);
 
   useEffect(() => {
-    // Altezza della tastiera: serve solo per tenere l'avviso in basso sopra la tastiera.
     const show = Keyboard.addListener(Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow', (e) =>
-      setKeyboardHeight(e.endCoordinates.height));
-    const hide = Keyboard.addListener(Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide', () => setKeyboardHeight(0));
+      setKeyboard(Platform.OS === 'ios' && !e.endCoordinates.height ? null : e.endCoordinates.height));
+    const hide = Keyboard.addListener(Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide', () => setKeyboard(null));
     return () => { show.remove(); hide.remove(); };
   }, []);
 
@@ -1500,12 +1505,26 @@ export default function NoteScreen() {
     notifyIfMoved(p.date, undoEdit(line));
   };
 
+  // Android: la tastiera non fa scorrere la nota da sola. Appena si apre porto in vista la riga in cui scrivo.
+  useEffect(() => {
+    if (Platform.OS === 'ios' || !keyboardUp) return;
+    const t = setTimeout(() => {
+      const field = TextInput.State.currentlyFocusedInput();
+      rootBox.current?.measureInWindow((_x, top, _w, height) =>
+        field?.measureInWindow((_fx, y, _fw, h) => {
+          const over = y - top + h + 8 - (height - keyboardHeight - BAR_H);
+          if (over > 0) listRef.current?.scrollToOffset({ offset: scrollY.current + over, animated: true });
+        }));
+    }, 50);
+    return () => clearTimeout(t);
+  }, [keyboardUp, keyboardHeight]);
+
   /** Con la tastiera aperta, la riga appena aperta non deve finirci sotto. */
   const keepVisible = (id: number) =>
     requestAnimationFrame(() =>
       rowRefs.current.get(id)?.measureInWindow((_x, y, _w, h) => {
         const over = y + h + 8 - (Dimensions.get('window').height - keyboardHeight - BAR_H);
-        if (keyboardHeight > 0 && over > 0) listRef.current?.scrollToOffset({ offset: scrollY.current + over, animated: true });
+        if (keyboardUp && over > 0) listRef.current?.scrollToOffset({ offset: scrollY.current + over, animated: true });
       }));
 
   /** Invio su una riga: la salvo e ne apro una vuota subito sotto, nella stessa categoria. */
@@ -1707,6 +1726,16 @@ export default function NoteScreen() {
 
   return (
     <SafeAreaView style={[styles.screen, { backgroundColor: theme.bg }]} edges={['top', 'left', 'right']}>
+      <View
+        ref={rootBox}
+        collapsable={false}
+        pointerEvents="none"
+        style={StyleSheet.absoluteFill}
+        onLayout={(e) => {
+          const { width: w, height: h } = e.nativeEvent.layout;
+          setBox((b) => ({ w, h, full: b.w === w ? Math.max(b.full, h) : h }));
+        }}
+      />
       <StatusBar style="auto" />
       <View style={styles.flex}>
         <View style={styles.flex} {...monthPan.panHandlers}>
@@ -1769,7 +1798,8 @@ export default function NoteScreen() {
             keyboardDismissMode="on-drag"
             automaticallyAdjustKeyboardInsets
             // spazio per la barra sopra la tastiera, così l'ultima riga non ci finisce sotto
-            contentContainerStyle={{ paddingBottom: keyboardHeight > 0 ? BAR_H : 0 }}
+            // (su iPhone la tastiera la conta già da solo)
+            contentContainerStyle={{ paddingBottom: keyboardUp ? BAR_H + (Platform.OS === 'ios' ? 0 : keyboardHeight) : 0 }}
             onScrollToIndexFailed={({ index, averageItemLength }) =>
               listRef.current?.scrollToOffset({ offset: index * averageItemLength, animated: true })
             }
@@ -1927,7 +1957,7 @@ export default function NoteScreen() {
           </View>
         </View>
         {selection !== null && (
-          <View style={[styles.toastWrap, { bottom: keyboardHeight ? keyboardHeight + BAR_H : insets.bottom }]}>
+          <View style={[styles.toastWrap, { bottom: keyboardUp ? keyboardHeight + BAR_H : insets.bottom }]}>
             <View style={[styles.selBar, { backgroundColor: theme.toastBg }]}>
               <View style={styles.selHead}>
                 <Text style={[styles.selCount, { color: theme.toastText }]}>
@@ -1961,7 +1991,7 @@ export default function NoteScreen() {
           </View>
         )}
         {toast && selection === null && (
-          <View style={[styles.toastWrap, { bottom: keyboardHeight ? keyboardHeight + BAR_H : insets.bottom }]} pointerEvents="box-none">
+          <View style={[styles.toastWrap, { bottom: keyboardUp ? keyboardHeight + BAR_H : insets.bottom }]} pointerEvents="box-none">
             <Toast {...toast} theme={theme} />
           </View>
         )}
@@ -2129,7 +2159,7 @@ export default function NoteScreen() {
         }}
         onClose={() => setAccountOpen(false)}
       />
-      <TourBubble place="note" theme={theme} keyboard={keyboardHeight ? keyboardHeight + BAR_H : 0} />
+      <TourBubble place="note" theme={theme} keyboard={keyboardUp ? keyboardHeight + BAR_H : 0} />
       <CalendarSheet
         visible={calendarOpen}
         selected={month}
@@ -2164,32 +2194,29 @@ export default function NoteScreen() {
         }}
         onClose={() => setCalendarOpen(false)}
       />
-      {Platform.OS === 'ios' && (
-        // Barra sopra la tastiera, come in Note: stile del testo, avviso e ripeti della riga che sto scrivendo.
-        // Disegnata da noi appena sopra la tastiera (la barra "accessoria" di iOS non compariva).
-        keyboardHeight > 0 && (
-          <View style={[styles.fmtBar, styles.fmtFloat, { bottom: keyboardHeight, backgroundColor: theme.card, borderTopColor: theme.separator }]}>
-            {(['b', 'i', 'u', 's'] as StyleKey[]).map((k) => {
-              const on = fmtOn.includes(k);
-              return (
-                <Pressable
-                  key={k}
-                  onPress={() => toggleFmt(k)}
-                  hitSlop={6}
-                  style={[styles.fmtBtn, on && { backgroundColor: theme.highlight }]}
-                >
-                  <Text style={[styles.fmtText, { color: on ? theme.orange : theme.text }, textStyleFor(k, '500')]}>
-                    {k === 'b' ? 'B' : k === 'i' ? 'I' : k === 'u' ? 'U' : 'S'}
-                  </Text>
-                </Pressable>
-              );
-            })}
-            <View style={styles.flex} />
-            <Pressable onPress={finish} hitSlop={8} style={styles.fmtBtn}>
-              <Text style={[styles.fmtDone, { color: theme.orange }]}>Fine</Text>
-            </Pressable>
-          </View>
-        )
+      {/* Barra sopra la tastiera, come in Note: stile del testo, avviso e ripeti della riga che sto scrivendo. Disegnata da noi appena sopra la tastiera (la barra "accessoria" di iOS non compariva). */}
+      {keyboardUp && (
+        <View style={[styles.fmtBar, styles.fmtFloat, { bottom: keyboardHeight, backgroundColor: theme.card, borderTopColor: theme.separator }]}>
+          {(['b', 'i', 'u', 's'] as StyleKey[]).map((k) => {
+            const on = fmtOn.includes(k);
+            return (
+              <Pressable
+                key={k}
+                onPress={() => toggleFmt(k)}
+                hitSlop={6}
+                style={[styles.fmtBtn, on && { backgroundColor: theme.highlight }]}
+              >
+                <Text style={[styles.fmtText, { color: on ? theme.orange : theme.text }, textStyleFor(k, '500')]}>
+                  {k === 'b' ? 'B' : k === 'i' ? 'I' : k === 'u' ? 'U' : 'S'}
+                </Text>
+              </Pressable>
+            );
+          })}
+          <View style={styles.flex} />
+          <Pressable onPress={finish} hitSlop={8} style={styles.fmtBtn}>
+            <Text style={[styles.fmtDone, { color: theme.orange }]}>Fine</Text>
+          </Pressable>
+        </View>
       )}
     </SafeAreaView>
   );

@@ -1102,6 +1102,24 @@ describe('"Fine" sopra la tastiera', () => {
     await run(() => shows.forEach((cb) => cb({ endCoordinates: { height: 300 } })));
   };
 
+  test.each(['ios', 'android'] as const)('grassetto e Fine: %s', async (os) => {
+    const { Platform } = require('react-native');
+    const before = Platform.OS;
+    Platform.OS = os;
+    try {
+      expect(texts(root.container)).not.toContain('BIUS');
+      await openKeyboard();
+      expect(texts(root.container)).toContain('BIUSFine');
+      await run(() => bottom().props.onFocus({}));
+      await tap('B');
+      await run(() => bottom().props.onChangeText('pizza 12'));
+      await tap('Fine');
+      expect(db.listMonth(DIC).map((l) => [l.raw, l.description, l.amountCents])).toEqual([['**pizza 12**', 'pizza', 1200]]);
+    } finally {
+      Platform.OS = before;
+    }
+  });
+
   test('salva la riga nuova; senza testo chiude e basta', async () => {
     await openKeyboard();
     await run(() => bottom().props.onFocus({}));
