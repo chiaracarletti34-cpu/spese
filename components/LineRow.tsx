@@ -44,6 +44,8 @@ interface Props {
   onOpenFixed?: () => void;
   /** Tocco sulla data: apre il calendario. */
   onOpenDate?: () => void;
+  /** Data accanto alla riga in modifica: apre il calendario (testo attuale). */
+  onEditDate?: (text: string) => void;
   /** Campanella accanto alla riga in modifica: avviso di questa spesa (testo attuale). */
   onOpenBell?: (text: string, pageY: number) => void;
   /** Barra sopra la tastiera (grassetto, corsivo…) collegata al testo in modifica. */
@@ -186,6 +188,21 @@ export function LineRow(props: Props) {
     content = (
       <View style={styles.editRow}>
         <View style={styles.flex}>{content}</View>
+        {(line.kind === 'expense' || line.kind === 'income') && props.onEditDate && (
+          // Data di qualsiasi spesa o entrata, anche se nella nota non si vede: tocco = calendario
+          <Pressable
+            onPress={() => {
+              handled.current = true;
+              props.onEditDate?.(draft);
+            }}
+            hitSlop={8}
+            accessibilityLabel="Data"
+          >
+            <Text style={[styles.date, { color: planned ? theme.orange : fixed ? theme.accent : theme.secondary }]}>
+              {props.noDate ? 's.d.' : formatShortDate(line.date)}
+            </Text>
+          </Pressable>
+        )}
         {canRepeat && props.onOpenBell && (
           // Campanella = avviso di questa spesa (senza data chiede prima il giorno)
           <Pressable

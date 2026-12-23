@@ -188,7 +188,7 @@ export default function NoteScreen() {
   /** Rimette una riga com'era prima di una modifica (testo, importo, data). */
   const undoEdit = (before: Line) => () => {
     updateLine(before.id, reparse(before, before.raw), before.status);
-    setDate(before.id, before.date, before.status, before.raw);
+    setDate(before.id, before.date, before.status, before.raw, before.ownDate);
     reload();
     sync(before.id);
   };
@@ -508,6 +508,13 @@ export default function NoteScreen() {
     if (!l) return; // diventata fissa: l'avviso si mette dalla campanella sulla riga
     if (l.status === 'planned') setRowMenu({ y, ...buildAlertMenu(l) });
     else setDayPick({ mode: 'bell', id: l.id, y });
+  };
+  /** Data nella riga in modifica: salvo il testo, poi il calendario. */
+  const dateFromRow = (line: Line, text: string) => {
+    endEdit(line, text);
+    Keyboard.dismiss();
+    const l = getLine(line.id);
+    if (l) setDayPick({ mode: 'date', id: l.id, y: 0, start: l.date });
   };
   /** ↻ (nella riga o nella barra): prima il giorno nel calendario, poi "Ogni quanto?". */
   // ↻: subito "Ogni quanto?" (il giorno è quello della riga: si cambia toccando la data)
@@ -1199,19 +1206,17 @@ export default function NoteScreen() {
     if (startFixedFrom(line, probe.date)) return;
     const today = todayIso();
     const future = probe.date > today;
-    // Fissa: futura = da pagare, passata = pagata. Altre: futura = prevista, altrimenti resta com'era.
-    const status = line.recurringId !== null ? (future ? 'planned' : 'done')
-      : line.kind === 'note' ? 'done'
-      : future ? 'planned' : line.status;
+    // Giorno futuro = prevista (o fissa da pagare); oggi o passato = già spesa.
+    const status = line.kind === 'note' && line.recurringId === null ? 'done' : future ? 'planned' : 'done';
     // Testo senza le vecchie parole di data (la data ora è salvata a parte), così una modifica successiva non la sposta.
     const raw = line.amountCents !== null && (line.kind === 'expense' || line.kind === 'income')
       ? instanceRaw({ ...line, kind: line.kind, amountCents: line.amountCents, tag: line.raw.includes('#') ? line.tag : null })
       : line.raw;
-    setDate(line.id, probe.date, status, raw);
+    setDate(line.id, probe.date, status, raw, true);
     reload();
     sync(line.id);
     notifyIfMoved(probe.date, () => {
-      setDate(line.id, line.date, line.status, line.raw);
+      setDate(line.id, line.date, line.status, line.raw, line.ownDate);
       reload();
       sync(line.id);
     });
@@ -1387,6 +1392,7 @@ export default function NoteScreen() {
                 onMarkDone={() => markDone(item)}
                 onAmountText={(text) => changeAmount(item, text)}
                 onDateText={(text) => changeDate(item, text)}
+                onEditDate={(text) => dateFromRow(item, text)}
                 onOpenDate={() => setDayPick({ mode: 'date', id: item.id, y: 0, start: item.date })}
                 noDate={item.recurringId !== null && noDayRules.has(item.recurringId)}
                 selecting={selection !== null}

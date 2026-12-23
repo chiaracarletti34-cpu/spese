@@ -42,6 +42,7 @@ interface Dated {
   raw: string;
   date: string;
   createdAt: string;
+  ownDate?: boolean;
 }
 
 /**
@@ -49,7 +50,7 @@ interface Dated {
  * o quello che le aveva già dato il titolo ("titleDate"). Se il giorno l'ho scelto io, vale il suo.
  */
 export function followsTitle(l: Dated, titleDate: string | null): boolean {
-  if (l.raw.trim() === '') return false;
+  if (l.ownDate || l.raw.trim() === '') return false;
   const p = parseLine(l.raw, new Date(l.createdAt), monthOf(l.date));
   return !p.hasExplicitDate && (l.date === titleDate || l.date === p.date);
 }

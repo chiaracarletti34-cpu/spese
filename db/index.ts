@@ -33,6 +33,8 @@ export interface Line {
   checkbox?: number | null;
   /** Posto scelto a mano nel mese; null = ordine per data. */
   pos?: number | null;
+  /** Giorno scelto a mano dal calendario: non segue più la data della categoria. */
+  ownDate?: boolean;
 }
 
 interface Row {
@@ -47,12 +49,13 @@ interface Row {
   reminder?: string | null;
   checkbox?: number | null;
   pos?: number | null;
+  own_date?: number | null;
 }
 
 const db = SQLite.openDatabaseSync('spese.db');
 
 // La 15 è stata usata per una prova poi tolta: dalla 14 si passa alla 16.
-const SCHEMA_VERSION = 16;
+const SCHEMA_VERSION = 17;
 
 export function initDb() {
   const v = db.getFirstSync<{ user_version: number }>('PRAGMA user_version')?.user_version ?? 0;
@@ -169,6 +172,10 @@ export function initDb() {
     // v16: titoli delle categorie scritti da soli ("#regali"), mese per mese, con la data se sono previsti ("#regali il 28")
     db.execSync('CREATE TABLE IF NOT EXISTS tag_titles (ym TEXT NOT NULL, tag TEXT NOT NULL, date TEXT, PRIMARY KEY (ym, tag));');
   }
+  if (v < 17) {
+    // v17: giorno scelto a mano su una voce: vince sulla data della categoria
+    db.execSync('ALTER TABLE lines ADD COLUMN own_date INTEGER NOT NULL DEFAULT 0;');
+  }
   if (v < SCHEMA_VERSION) db.execSync(`PRAGMA user_version = ${SCHEMA_VERSION};`);
 }
 
@@ -188,6 +195,7 @@ const toLine = (r: Row): Line => ({
   reminder: r.reminder ?? null,
   checkbox: r.checkbox ?? null,
   pos: r.pos ?? null,
+  ownDate: r.own_date === 1,
   status: r.status as Status,
   notificationId: r.notification_id,
   createdAt: r.created_at,
@@ -249,10 +257,10 @@ export function deleteLine(id: number) {
 /** Rimette una riga eliminata con lo stesso id (per "Annulla"). */
 export function restoreLine(l: Line) {
   db.runSync(
-    `INSERT INTO lines (id, raw, kind, description, amount_cents, is_estimate, range_lo, range_hi, date, tag, status, notification_id, created_at, in_forecast, recurring_id, pos)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO lines (id, raw, kind, description, amount_cents, is_estimate, range_lo, range_hi, date, tag, status, notification_id, created_at, in_forecast, recurring_id, pos, own_date)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     l.id, l.raw, l.kind, l.description, l.amountCents, l.isEstimate ? 1 : 0,
-    l.rangeCents?.[0] ?? null, l.rangeCents?.[1] ?? null, l.date, l.tag, l.status, l.notificationId, l.createdAt, l.inForecast ? 1 : 0, l.recurringId, l.pos ?? null,
+    l.rangeCents?.[0] ?? null, l.rangeCents?.[1] ?? null, l.date, l.tag, l.status, l.notificationId, l.createdAt, l.inForecast ? 1 : 0, l.recurringId, l.pos ?? null, l.ownDate ? 1 : 0,
   );
   if (l.style) setLineStyle(l.id, l.style);
 }
@@ -717,8 +725,10 @@ export function plannedForCalendar(): CalendarItem[] {
 }
 
 /** Cambio solo la data di una riga (toccando il giorno). */
-export function setDate(id: number, date: string, status: Status, raw: string) {
+/** "own" = giorno scelto a mano; se manca resta com'era. */
+export function setDate(id: number, date: string, status: Status, raw: string, own?: boolean) {
   db.runSync('UPDATE lines SET date = ?, status = ?, raw = ? WHERE id = ?', date, status, raw, id);
+  if (own !== undefined) db.runSync('UPDATE lines SET own_date = ? WHERE id = ?', own ? 1 : 0, id);
 }
 
 /** Giorno di una spesa fissa (0 = senza data). */

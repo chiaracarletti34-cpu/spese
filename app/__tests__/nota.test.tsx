@@ -176,3 +176,48 @@ test('una voce cambiata resta nella sua categoria', async () => {
   await run(() => inst().find((i) => i.props.submitBehavior === 'blurAndSubmit').props.onBlur({}));
   expect(note()).toEqual(['REGALI 28', 'libro bello (28)']);
 });
+
+describe('data su qualsiasi riga', () => {
+  /** Tocca la voce, poi la sua data, e scrive il giorno sotto il calendario. */
+  const setDay = async (label: string, day: string) => {
+    await tap(label);
+    const btn = root.container.queryAll((i: any) => i.props?.accessibilityLabel === 'Data' && typeof i.props.onClick === 'function') as any[];
+    await run(() => btn[0].props.onClick({ stopPropagation() {}, nativeEvent: {} }));
+    const typed = () => inst().find((i) => String(i.props.placeholder ?? '').startsWith('oppure scrivi'));
+    await run(() => typed().props.onChangeText(day));
+    await run(() => typed().props.onSubmitEditing({ nativeEvent: {} }));
+  };
+
+  test('una spesa di oggi diventa prevista, e torna spesa fatta', async () => {
+    await enter('libro 12');
+    await setDay('libro', '28/12');
+    expect(note()).toEqual(['libro (28)']);
+    await setDay('libro', '10/12');
+    expect(note()).toEqual(['libro']);
+    await setDay('libro', '3/12');
+    expect(db.listMonth(DIC)[0]).toMatchObject({ date: '2026-12-03', status: 'done' });
+  });
+
+  test('un\'entrata, e un giorno di un altro mese con Annulla', async () => {
+    await enter('+50 nonna');
+    await setDay('nonna', '10/1/2027');
+    expect(note()).toEqual([]);
+    expect(note({ y: 2027, m: 1 })).toEqual(['nonna (10)']);
+    await tap('Annulla');
+    expect(note()).toEqual(['nonna']);
+  });
+
+  test('il giorno scelto vince sulla data della categoria, anche se poi la cambio', async () => {
+    await enter('#regali 28-12', 'libro 12', 'sciarpa 40');
+    await setDay('libro', '10/12');
+    expect(note()).toEqual(['REGALI 28', 'libro', 'sciarpa (28)']);
+    await editTitle('Regali', 'Regali 27-12');
+    expect(note()).toEqual(['REGALI 27', 'libro', 'sciarpa (27)']);
+  });
+
+  test('le righe senza cifra non hanno la data', async () => {
+    await enter('chiedere la taglia');
+    await tap('chiedere');
+    expect(root.container.queryAll((i: any) => i.props?.accessibilityLabel === 'Data')).toHaveLength(0);
+  });
+});
