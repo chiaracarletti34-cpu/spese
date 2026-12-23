@@ -36,7 +36,9 @@ import { Toast } from '../components/Toast';
 import { currentMonth, monthEnd, monthOf, sameMonth, shiftMonth, todayIso } from '../lib/dates';
 import { fixedStartDate, spentDate, reparse, statusAfterEdit, statusForNew } from '../lib/entries';
 import { formatEuro, formatLineAmount, formatMonth, formatNumber, formatShortDate, monthName } from '../lib/format';
-import { cancelReminder, onReminderOpened, resyncAll, syncReminder } from '../lib/notifications';
+import { restoreBackup } from '../db/backup';
+import { rereadSettings } from '../lib/settings';
+import { cancelAllReminders, cancelReminder, onReminderOpened, resyncAll, syncReminder } from '../lib/notifications';
 import { rawWithAmount } from '../lib/reminder';
 import { parseLine, type MonthRef, type ParsedLine } from '../lib/parser';
 import { byDate, clampGroup, clampSlot, dropGroup, dropLines, movingWith, withoutTag } from '../lib/reorder';
@@ -60,7 +62,13 @@ const NONE: ReadonlySet<number> = new Set();
 /** "2026-12" */
 const ymOfMonth = (m: MonthRef) => `${m.y}-${String(m.m).padStart(2, '0')}`;
 
+/** Quando rimetto una copia dei dati la nota riparte da capo, come se avessi riaperto l'app. */
 export default function NoteScreen() {
+  const [restored, setRestored] = useState(0);
+  return <Note key={restored} restored={restored > 0} onRestored={() => setRestored((n) => n + 1)} />;
+}
+
+function Note({ restored, onRestored }: { restored: boolean; onRestored: () => void }) {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
   const [month, setMonth] = useState<MonthRef>(currentMonth);
@@ -195,6 +203,10 @@ export default function NoteScreen() {
     if (ids.length) reload();
   }, [month, sync, reload]);
   useEffect(refreshFixed, [refreshFixed]);
+
+  useEffect(() => {
+    if (restored) showToast({ message: 'Copia rimessa' });
+  }, [restored, showToast]);
 
   // All'apertura riallineo le notifiche di tutte le previste future.
   useEffect(() => {
@@ -2095,6 +2107,16 @@ export default function NoteScreen() {
           setMonth(monthOf(line.date));
           setHighlightId(line.id);
           setCalendarOpen(false);
+        }}
+        onReplace={(b) => {
+          try {
+            restoreBackup(b);
+          } catch {
+            return Alert.alert('Copia non rimessa', 'Il file è rovinato. Le tue spese sono rimaste come prima.');
+          }
+          cancelAllReminders().catch(() => {}); // quelli di prima; i nuovi si programmano alla ripartenza
+          rereadSettings();
+          onRestored();
         }}
         onPickLine={(l) => {
           // Risultato della ricerca: vado al suo mese e la riga si accende

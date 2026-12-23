@@ -188,6 +188,13 @@ export async function listScheduled(): Promise<ScheduledInfo[]> {
 }
 
 /** All'apertura: riprogramma le notifiche di tutte le previste future (anche quelle scritte con versioni vecchie). */
+/** Toglie tutti gli avvisi programmati (prima di sostituire i dati con una copia). */
+export function cancelAllReminders(): Promise<void> {
+  const run = queue.then(() => Notifications.cancelAllScheduledNotificationsAsync());
+  queue = run.catch(() => {});
+  return run;
+}
+
 export async function resyncAll(ids: number[]) {
   for (const id of ids) await syncReminder(id);
 }

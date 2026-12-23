@@ -11,7 +11,16 @@ jest.mock('expo-sqlite', () => {
       runSync: (s: string, ...a: unknown[]) => ({ lastInsertRowId: Number(d.prepare(s).run(...args(a)).lastInsertRowid) }),
       getAllSync: (s: string, ...a: unknown[]) => d.prepare(s).all(...args(a)),
       getFirstSync: (s: string, ...a: unknown[]) => d.prepare(s).get(...args(a)) ?? null,
-      withTransactionSync: (f: () => void) => f(),
+      withTransactionSync: (f: () => void) => {
+        d.exec('BEGIN');
+        try {
+          f();
+          d.exec('COMMIT');
+        } catch (e) {
+          d.exec('ROLLBACK');
+          throw e;
+        }
+      },
     }),
     __db: d,
   };
@@ -22,13 +31,14 @@ jest.mock('../../lib/sharePdf', () => {
   const sent: string[][] = [];
   return { __sent: sent, sharePdf: async (html: string, name: string) => void sent.push([html, name]) };
 });
+jest.mock('../../lib/backupFile', () => ({ shareBackup: jest.fn(async () => {}), pickBackup: jest.fn() }));
 jest.mock('expo-status-bar', () => ({ StatusBar: () => null }));
 jest.mock('react-native-safe-area-context', () => ({
   SafeAreaView: require('react-native').View,
   useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
 }));
 jest.mock('../../lib/notifications', () => ({
-  cancelReminder: () => {}, onReminderOpened: () => () => {}, resyncAll: async () => {}, syncReminder: async () => 'ok',
+  cancelAllReminders: jest.fn(async () => {}), cancelReminder: () => {}, onReminderOpened: () => () => {}, resyncAll: async () => {}, syncReminder: async () => 'ok',
 }));
 
 import { act } from 'react';
@@ -944,5 +954,89 @@ describe('estratto conto in PDF', () => {
     const { monthStatement, yearStatement } = require('../../lib/statement');
     expect(monthStatement(2027, { m: 5, lines: [] })).toContain('Nessun movimento');
     expect(yearStatement(2027, [{ m: 5, lines: [] }])).toContain('Nessun movimento');
+  });
+});
+
+describe('copia dei dati', () => {
+  const { Alert } = require('react-native');
+  const files = jest.requireMock('../../lib/backupFile') as { shareBackup: any; pickBackup: any };
+  let alert: any;
+  beforeEach(() => {
+    files.shareBackup.mockClear();
+    alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+  });
+  afterEach(() => alert.mockRestore());
+  const open = async () => {
+    await tap('Dicembre');
+    await tap('Copia dei dati');
+  };
+  const save = async (): Promise<string> => {
+    await open();
+    await tap('Salva una copia');
+    return files.shareBackup.mock.calls[0][0];
+  };
+  const pick = async (text: string | null) => {
+    files.pickBackup.mockResolvedValue(text);
+    await tap('Rimetti una copia');
+  };
+  const confirm = () => run(() => alert.mock.calls[0][2][1].onPress());
+  const all = () => {
+    const d = (jest.requireMock('expo-sqlite') as any).__db;
+    return ['lines', 'recurring', 'recurring_log', 'tag_titles', 'tag_colors', 'settings', 'trash'].map((t) => d.prepare(`SELECT * FROM ${t}`).all());
+  };
+
+  test('salvo, cambio tutto, rimetto: torna identico', async () => {
+    await enter('saldo 500', 'luce 40 ogni mese', '#regali 28-12', 'libro 10-20', '', 'pizza 12', 'cinema 9');
+    db.setTagColor('regali', '#ff0000');
+    db.setTagClosed('2026-12', 'regali', true);
+    db.trashLine(db.listMonth(DIC).find((l) => l.description === 'cinema')!.id);
+    const before = all();
+    const text = await save();
+    expect(files.shareBackup.mock.calls[0][1]).toBe('Spicci copia 2026-12-10');
+    await tap('Fine');
+    await enter('altro 99', 'gas 30 ogni mese');
+    await open();
+    await pick(text);
+    expect(alert.mock.calls[0][1]).toMatch(/^È del 10 dicembre 2026, con \d+ voci\. .*\(\d+ voci\)/);
+    expect(note()).toContain('altro'); // finché non confermo non cambia niente
+    await confirm();
+    expect(all()).toEqual(before);
+    expect(texts(root.container)).toContain('Copia rimessa');
+    expect(texts(root.container)).not.toContain('altro');
+    await enter('dopo 5');
+    expect(note()).toContain('dopo');
+  });
+
+  test('su un telefono nuovo', async () => {
+    await enter('pizza 12', 'luce 40 ogni mese');
+    const text = await save();
+    (jest.requireMock('expo-sqlite') as any).__db.exec('DELETE FROM lines; DELETE FROM recurring; DELETE FROM recurring_log;');
+    await pick(text);
+    await confirm();
+    expect(note()).toEqual(['luce', 'pizza']);
+    expect(note({ y: 2027, m: 1 })).toEqual(['luce (10)']);
+  });
+
+  test('file sbagliati, rovinati o annullati: non si perde niente', async () => {
+    await enter('pizza 12');
+    const good = JSON.parse(await save());
+    const before = all();
+    await pick(null);
+    expect(alert).not.toHaveBeenCalled();
+    for (const bad of ['ciao', '{}', 'null', '[]', JSON.stringify({ ...good, app: 'altra' }), JSON.stringify({ ...good, tables: { lines: [{ raw: {} }] } })]) {
+      await pick(bad);
+      expect(alert.mock.calls.pop()[0]).toBe('Non è una copia di Spicci');
+    }
+    await pick(JSON.stringify({ ...good, version: 999 }));
+    expect(alert.mock.calls.pop()[0]).toBe('Copia di una versione più nuova');
+    // riga senza i campi obbligatori: si ferma a metà e torna tutto com'era
+    await pick(JSON.stringify({ ...good, tables: { ...good.tables, lines: [...good.tables.lines, { id: 99 }] } }));
+    await confirm();
+    expect(alert.mock.calls.pop()[0]).toBe('Copia non rimessa');
+    expect(all()).toEqual(before);
+    // colonne e tabelle sconosciute: ignorate
+    await pick(JSON.stringify({ ...good, tables: { ...good.tables, 'x; DROP TABLE lines': [{ a: 1 }], lines: good.tables.lines.map((l: any) => ({ ...l, 'id) --': 1 })) } }));
+    await confirm();
+    expect(all()).toEqual(before);
   });
 });

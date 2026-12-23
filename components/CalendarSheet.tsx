@@ -14,6 +14,8 @@ import type { Theme } from '../lib/theme';
 import { NO_DAY } from '../lib/recurring';
 import { searchLines } from '../lib/search';
 import { monthStatement, yearStatement, type StatementLine } from '../lib/statement';
+import type { Backup } from '../db/backup';
+import { BackupView } from './BackupView';
 import { SearchResults } from './SearchResults';
 import { TrashView } from './TrashView';
 import { YearSummary } from './YearSummary';
@@ -35,15 +37,18 @@ interface Props {
   onPickLine: (l: Line) => void;
   /** Voce rimessa da "Eliminati di recente". */
   onRestore: (t: TrashItem) => void;
+  /** "Copia dei dati": sostituisce tutto. */
+  onReplace: (b: Backup) => void;
   onClose: () => void;
 }
 
 const ymOf = (m: MonthRef) => `${m.y}-${String(m.m).padStart(2, '0')}`;
 
-export function CalendarSheet({ visible, selected, current, summaries, rules, planned, theme, onPick, onPickLine, onRestore, onClose }: Props) {
+export function CalendarSheet({ visible, selected, current, summaries, rules, planned, theme, onPick, onPickLine, onRestore, onReplace, onClose }: Props) {
   const [dayView, setDayView] = useState<MonthRef | null>(null);
   const [yearView, setYearView] = useState<number | null>(null);
   const [trash, setTrash] = useState<TrashItem[] | null>(null); // null = non sto guardando gli eliminati
+  const [backup, setBackup] = useState(false); // sto guardando "Copia dei dati"
   const [query, setQuery] = useState('');
   const [focusYear, setFocusYear] = useState(selected.y);
   const viewYear = dayView?.y ?? selected.y;
@@ -58,6 +63,7 @@ export function CalendarSheet({ visible, selected, current, summaries, rules, pl
       setYearView(null);
       setQuery('');
       setTrash(null);
+      setBackup(false);
     }
   }, [visible, selected]);
 
@@ -235,6 +241,7 @@ export function CalendarSheet({ visible, selected, current, summaries, rules, pl
             onPress={() => {
               setQuery('');
               setTrash(null);
+              setBackup(false);
               setYearView(null);
               setBalanceView(null);
               setDayView(current);
@@ -248,7 +255,7 @@ export function CalendarSheet({ visible, selected, current, summaries, rules, pl
             <Text style={[styles.barBtn, styles.bold, { color: theme.orange }]}>Fine</Text>
           </Pressable>
         </View>
-        {trash === null && balanceView === null && yearView === null && (
+        {trash === null && !backup && balanceView === null && yearView === null && (
           <TextInput
             style={[styles.search, { backgroundColor: theme.card, color: theme.text }]}
             value={query}
@@ -260,17 +267,24 @@ export function CalendarSheet({ visible, selected, current, summaries, rules, pl
             returnKeyType="search"
           />
         )}
-        {trash !== null ? (
+        {backup ? (
+          <BackupView theme={theme} onBack={() => setBackup(false)} onReplace={onReplace} />
+        ) : trash !== null ? (
           <TrashView items={trash} theme={theme} onBack={() => setTrash(null)} onRestore={onRestore} />
         ) : searching ? (
           <View style={styles.flex}><SearchResults results={results} theme={theme} onPick={onPickLine} /></View>
         ) : (
           <View style={styles.flex} {...swipe}>{body}</View>
         )}
-        {trash === null && !searching && balanceView === null && yearView === null && (
-          <Pressable onPress={() => setTrash(listTrash())} hitSlop={8} style={styles.trash}>
-            <Text style={[styles.trashText, { color: theme.secondary }]}>Eliminati di recente</Text>
-          </Pressable>
+        {trash === null && !backup && !searching && balanceView === null && yearView === null && (
+          <View style={styles.links}>
+            <Pressable onPress={() => setTrash(listTrash())} hitSlop={4} style={styles.trash}>
+              <Text style={[styles.trashText, { color: theme.secondary }]}>Eliminati di recente</Text>
+            </Pressable>
+            <Pressable onPress={() => setBackup(true)} hitSlop={4} style={styles.trash}>
+              <Text style={[styles.trashText, { color: theme.secondary }]}>Copia dei dati</Text>
+            </Pressable>
+          </View>
         )}
       </SafeAreaView>
     </Modal>
@@ -285,7 +299,8 @@ const styles = StyleSheet.create({
   screen: { flex: 1 },
   bar: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: 16, paddingVertical: 12 },
   search: { height: 38, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 0, marginHorizontal: 16, marginBottom: 8, fontSize: 17 },
-  trash: { alignSelf: 'center', paddingVertical: 12 },
+  links: { paddingVertical: 6 },
+  trash: { alignSelf: 'center', paddingVertical: 8 },
   trashText: { fontSize: 15 },
   todayBtn: { borderRadius: 14, paddingHorizontal: 12, paddingVertical: 5 },
   barBtn: { fontSize: 16 },
