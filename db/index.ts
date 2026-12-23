@@ -30,6 +30,8 @@ export interface Line {
   reminder?: string | null;
   /** Pallino come in Note: null = nessuno, 0 = vuoto, 1 = spuntato. */
   checkbox?: number | null;
+  /** Posto scelto a mano nel mese; null = ordine per data. */
+  pos?: number | null;
 }
 
 interface Row {
@@ -43,6 +45,7 @@ interface Row {
   style?: string | null;
   reminder?: string | null;
   checkbox?: number | null;
+  pos?: number | null;
 }
 
 const db = SQLite.openDatabaseSync('spese.db');
@@ -179,6 +182,7 @@ const toLine = (r: Row): Line => ({
   style: r.style ?? '',
   reminder: r.reminder ?? null,
   checkbox: r.checkbox ?? null,
+  pos: r.pos ?? null,
   status: r.status as Status,
   notificationId: r.notification_id,
   createdAt: r.created_at,
@@ -211,6 +215,20 @@ export function insertLine(p: ParsedLine, status: Status): number {
   return res.lastInsertRowId;
 }
 
+/** Riga vuota (uno spazio, come in Note): la data serve solo a sapere di che mese è. */
+export function insertBlank(date: string, tag: string | null): number {
+  const res = db.runSync(
+    "INSERT INTO lines (raw, kind, description, date, tag, status, created_at) VALUES ('', 'note', '', ?, ?, 'done', ?)",
+    date, tag, new Date().toISOString(),
+  );
+  return res.lastInsertRowId;
+}
+
+/** Ho scritto dentro una riga vuota: vale come scritta adesso ("domani" è domani, non il giorno dopo lo spazio). */
+export function setCreatedAt(id: number, createdAt: string) {
+  db.runSync('UPDATE lines SET created_at = ? WHERE id = ?', createdAt, id);
+}
+
 export function updateLine(id: number, p: ParsedLine, status: Status) {
   db.runSync(
     `UPDATE lines SET raw = ?, kind = ?, description = ?, amount_cents = ?, is_estimate = ?,
@@ -226,10 +244,10 @@ export function deleteLine(id: number) {
 /** Rimette una riga eliminata con lo stesso id (per "Annulla"). */
 export function restoreLine(l: Line) {
   db.runSync(
-    `INSERT INTO lines (id, raw, kind, description, amount_cents, is_estimate, range_lo, range_hi, date, tag, status, notification_id, created_at, in_forecast, recurring_id)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO lines (id, raw, kind, description, amount_cents, is_estimate, range_lo, range_hi, date, tag, status, notification_id, created_at, in_forecast, recurring_id, pos)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     l.id, l.raw, l.kind, l.description, l.amountCents, l.isEstimate ? 1 : 0,
-    l.rangeCents?.[0] ?? null, l.rangeCents?.[1] ?? null, l.date, l.tag, l.status, l.notificationId, l.createdAt, l.inForecast ? 1 : 0, l.recurringId,
+    l.rangeCents?.[0] ?? null, l.rangeCents?.[1] ?? null, l.date, l.tag, l.status, l.notificationId, l.createdAt, l.inForecast ? 1 : 0, l.recurringId, l.pos ?? null,
   );
   if (l.style) setLineStyle(l.id, l.style);
 }

@@ -21,6 +21,7 @@ interface Groupable {
   isEstimate: boolean;
   recurringId?: number | null;
   inForecast?: boolean;
+  raw?: string;
 }
 
 export type ListItem<L> =
@@ -46,6 +47,13 @@ export function groupLines<L extends Groupable>(
     else {
       if (!groups.has(l.tag)) groups.set(l.tag, []);
       groups.get(l.tag)!.push(l);
+    }
+  }
+  // Categoria rimasta con sole righe vuote: niente titolo, gli spazi tornano tra le righe libere
+  for (const [tag, ls] of groups) {
+    if (ls.every((l) => l.raw === '')) {
+      loose.push(...ls);
+      groups.delete(tag);
     }
   }
   const items: ListItem<L>[] = [];

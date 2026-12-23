@@ -9,7 +9,7 @@ import { StatusBar } from 'expo-status-bar';
 import * as Clipboard from 'expo-clipboard';
 import {
   createRecurring, plannedForCalendar, setPositions, removeRecurrence, setDate, plannedFromIds, type CalendarItem, settleFixed, deleteBalances, deleteLine, ensureRecurring, listRecurring, stopRecurring, updateRecurring,
-  type RecurringRule, getSetting, setSetting, getLine, getRuleReminder, plannedOfRule, upcomingPlanned, setCheckbox, settlePlanned, setLineReminder, setRuleReminder, getTagColors, hasBalance, insertBalance, setInForecast, setTagColor, insertLine, listMonth, listMovements, monthSummaries, restoreLine, setExactAmount, setStatus,
+  type RecurringRule, getSetting, setSetting, getLine, getRuleReminder, plannedOfRule, upcomingPlanned, setCheckbox, settlePlanned, setLineReminder, setRuleReminder, getTagColors, hasBalance, insertBalance, setInForecast, setTagColor, insertBlank, insertLine, setCreatedAt, listMonth, listMovements, monthSummaries, restoreLine, setExactAmount, setStatus,
   updateLine, type Line, type MonthSummary, setLineStyle, setRuleSchedule, nextDateOfRule, hasDeletedAfter, ruleDay, takeDropped, twinsOf, snapshotRule, startRuleFrom,
 } from '../db';
 import { AccountSheet } from '../components/AccountSheet';
@@ -46,6 +46,7 @@ import { stripMarks } from '../lib/rich';
 /** Id della barra sopra la tastiera (grassetto, corsivo…). */
 /** Altezza della barra sopra la tastiera. */
 const BAR_H = 47;
+import { blankSpot, isBlank } from '../lib/blank';
 import { groupLines, type ListItem } from '../lib/tags';
 import { useTheme } from '../lib/theme';
 
@@ -875,9 +876,22 @@ export default function NoteScreen() {
     requestAnimationFrame(() => listRef.current?.scrollToEnd({ animated: true }));
   };
 
+  /** Invio senza testo: resta una riga vuota, come in Note. Da lì il mese tiene l'ordine che si vede. */
+  const addBlank = () => {
+    const shown = groupLines(listMonth(month), NONE).flatMap((it) => (it.type === 'line' ? [it.line] : []));
+    const { tag, index } = blankSpot(shown);
+    const id = insertBlank(parseLine('', new Date(), month).date, tag);
+    const order = shown.map((l) => l.id);
+    order.splice(index, 0, id);
+    setPositions(order);
+    setDraft('');
+    reload();
+    requestAnimationFrame(() => listRef.current?.scrollToEnd({ animated: true }));
+  };
+
   const submit = () => {
     const text = draft.trim();
-    if (!text) return;
+    if (!text) return addBlank();
     // "ogni 15 del mese regali" senza cifra: non la salvo come nota muta, chiedo l'importo e lascio il testo.
     const check = parseLine(text, new Date(), month);
     const msg = addOne(text);
@@ -931,11 +945,17 @@ export default function NoteScreen() {
     });
   };
 
-  const endEdit = (line: Line, text: string) => {
+  const endEdit = (row: Line, text: string) => {
     setEditingId(null);
     const t = text.trim();
-    if (t === line.raw) return;
-    if (!t) return remove(line);
+    if (t === row.raw) return;
+    if (!t) return remove(row);
+    let line = row;
+    if (isBlank(row)) {
+      // Scritto in una riga vuota: è una voce nuova, con la data di adesso, al posto dello spazio
+      line = { ...row, createdAt: new Date().toISOString(), date: parseLine('', new Date(), month).date };
+      setCreatedAt(line.id, line.createdAt);
+    }
     const p = reparse(line, t);
     // Ho aggiunto "ogni mese" (o simili) a una riga normale: diventa una spesa fissa ↻ a partire dal suo giorno.
     if (p.recurring && line.recurringId === null && (p.kind === 'expense' || p.kind === 'income' || p.kind === 'note')) {
@@ -961,6 +981,7 @@ export default function NoteScreen() {
       return;
     }
     updateLine(line.id, p, statusAfterEdit(line, p, todayIso()));
+    if (p.kind === 'balance') setHasAccount(true);
     if (p.time) {
       // ora scritta nel testo: la tengo per gli avvisi (gli avvisi scelti restano)
       const prev = parseLineAlerts(line.reminder);
@@ -1199,6 +1220,7 @@ export default function NoteScreen() {
               >
               <LineRow
                 onSwipeRight={() => {
+                  if (isBlank(item)) return; // sugli spazi niente pallino
                   // come in Note: scorri a destra per mettere/togliere il pallino (su una prevista, toccarlo = pagata)
                   setCheckbox(item.id, item.checkbox == null ? 0 : null);
                   reload();

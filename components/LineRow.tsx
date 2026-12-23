@@ -181,7 +181,8 @@ export function LineRow(props: Props) {
         }}
       />
     );
-    const canRepeat = line.kind === 'expense' || line.kind === 'income' || line.kind === 'note';
+    // Riga vuota: campanella e ↻ solo quando ci scrivo qualcosa
+    const canRepeat = (line.raw !== '' || draft.trim() !== '') && (line.kind === 'expense' || line.kind === 'income' || line.kind === 'note');
     content = (
       <View style={styles.editRow}>
         <View style={styles.flex}>{content}</View>
