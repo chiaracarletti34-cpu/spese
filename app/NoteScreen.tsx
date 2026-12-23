@@ -39,7 +39,7 @@ import { formatEuro, formatLineAmount, formatMonth, formatNumber, formatShortDat
 import { cancelReminder, onReminderOpened, resyncAll, syncReminder } from '../lib/notifications';
 import { rawWithAmount } from '../lib/reminder';
 import { parseLine, type MonthRef, type ParsedLine } from '../lib/parser';
-import { clampSlot, dropLines, movingWith, withoutTag } from '../lib/reorder';
+import { clampGroup, clampSlot, dropGroup, dropLines, movingWith, withoutTag } from '../lib/reorder';
 import { hasLineBreak, splitPasted } from '../lib/paste';
 import { monthTotals } from '../lib/totals';
 import { textStyleFor, type StyleKey } from '../lib/textStyle';
@@ -480,19 +480,23 @@ export default function NoteScreen() {
     setScrollOn(true);
   };
 
-  // ---- Trascinare una riga (o tutte quelle selezionate): pressione lunga, si solleva e la porto dove voglio, anche in un'altra categoria. ----
+  // ---- Trascinare una riga (o tutte quelle selezionate): pressione lunga, si solleva e la porto dove voglio, anche in un'altra categoria.
+  // Tenendo premuto un titolo si sposta tutta la categoria. ----
   const keyOf = (it: ListItem<Line>) => (it.type === 'line' ? String(it.line.id) : it.type === 'header' ? `#${it.tag}` : '↻fisse');
   const headRefs = useRef(new Map<string, ComponentRef<typeof View>>());
-  const [lifted, setLifted] = useState<{ line: Line; ids: ReadonlySet<number> } | null>(null);
+  const [lifted, setLifted] = useState<{ line: Line | null; tag: string | null; ids: ReadonlySet<number> } | null>(null);
   const [dropAfter, setDropAfter] = useState<number | null>(null); // indice in listData; null = resta dov'è
   const ghostY = useRef(new Animated.Value(0)).current;
   const lift = useRef({
-    active: false, moved: false, id: 0, y: 0, h: 44, scrollAt: 0, after: null as number | null,
+    active: false, moved: false, id: 0, tag: null as string | null, y: 0, h: 44, scrollAt: 0, after: null as number | null,
     pos: new Map<string, { y: number; h: number }>(), timer: undefined as ReturnType<typeof setInterval> | undefined,
   });
   useEffect(() => () => clearInterval(lift.current.timer), []);
 
-  const startLift = (line: Line, pageY: number) => {
+  /** Sollevo una riga, o una categoria intera ("what" = nome della categoria). */
+  const startLift = (what: Line | string, pageY: number) => {
+    const line = typeof what === 'string' ? null : what;
+    const tag = typeof what === 'string' ? what : null;
     // Se stavo scrivendo in un'altra riga, prima la salvo
     const open = editingLineNow();
     const text = activeInput.current?.getText?.();
@@ -500,9 +504,9 @@ export default function NoteScreen() {
     setEditingId(null);
     Keyboard.dismiss();
     const d = lift.current;
-    Object.assign(d, { active: true, moved: false, id: line.id, y: pageY, h: 44, after: null, pos: new Map() });
+    Object.assign(d, { active: true, moved: false, id: line?.id ?? 0, tag, y: pageY, h: 44, after: null, pos: new Map() });
     setScrollOn(false);
-    setLifted({ line, ids: new Set(movingWith(listData, line.id, selection ?? NONE).map((l) => l.id)) });
+    setLifted({ line, tag, ids: new Set(line ? movingWith(listData, line.id, selection ?? NONE).map((l) => l.id) : groupIds(tag!)) });
     setDropAfter(null);
     requestAnimationFrame(() => {
       if (!d.active) return;
@@ -536,15 +540,35 @@ export default function NoteScreen() {
       if (p && p.y - shift + p.h / 2 < pageY) after = i;
     });
     // Dito ancora sulla sua riga: non si sposta
-    const own = d.pos.get(String(d.id));
+    const own = d.pos.get(d.tag ? `#${d.tag}` : String(d.id));
     const still = own && pageY >= own.y - shift && pageY <= own.y - shift + own.h;
-    const next = still ? null : clampSlot(listData, d.id, after);
+    const next = still ? null : d.tag ? clampGroup(listData, d.tag, after) : clampSlot(listData, d.id, after);
     if (next === d.after) return;
     d.after = next;
     setDropAfter(next);
   };
   const liftTo = useRef(moveLift);
   liftTo.current = moveLift;
+
+  /** Categoria intera in un altro punto della nota. */
+  const moveGroup = (tag: string, after: number) => {
+    const blocks = dropGroup(listData, tag, after);
+    if (!blocks) return;
+    const date = parseLine('', new Date(), month).date;
+    const ids: number[] = [];
+    blocks.forEach((b, i) => {
+      ids.push(...b.ids);
+      const next = blocks[i + 1];
+      // Un titolo ancora senza voci tiene il posto con uno spazio sotto
+      if (b.tag && !b.ids.length && (b.tag === tag || next)) ids.push(insertBlank(date, b.tag));
+      // Voci libere subito sotto la categoria: le stacco con uno spazio, se no sembrano sue
+      if (b.tag === tag && next && !next.tag && !next.blank) ids.push(insertBlank(date, null));
+    });
+    setPositions(ids);
+    openTag.current = null;
+    setSelection(null);
+    reload();
+  };
 
   const endLift = (drop: boolean) => {
     const d = lift.current;
@@ -554,6 +578,10 @@ export default function NoteScreen() {
     setScrollOn(true);
     setLifted(null);
     setDropAfter(null);
+    if (d.tag) {
+      if (drop && d.after !== null) moveGroup(d.tag, d.after);
+      return;
+    }
     const moving = movingWith(listData, d.id, selection ?? NONE);
     const to = drop && d.after !== null ? dropLines(listData, moving, d.after) : null;
     if (!to) return;
@@ -1530,6 +1558,7 @@ export default function NoteScreen() {
                 return (
                   <View
                     collapsable={false}
+                    style={lifted?.tag === it.tag && styles.liftedRow}
                     ref={(r) => {
                       if (r) headRefs.current.set(it.tag, r);
                       else headRefs.current.delete(it.tag);
@@ -1551,6 +1580,7 @@ export default function NoteScreen() {
                     selecting={selection !== null}
                     selected={groupIds(it.tag).length > 0 && groupIds(it.tag).every((id) => selection?.has(id))}
                     onToggleSelect={() => toggleGroup(it.tag)}
+                    onLongPress={(y) => startLift(it.tag, y)}
                     onFocus={() => (activeInput.current = null)}
                   />
                   {mark}
@@ -1659,10 +1689,10 @@ export default function NoteScreen() {
             // La riga sollevata, sotto il dito
             <Animated.View pointerEvents="none" style={[styles.ghost, { backgroundColor: theme.card, transform: [{ translateY: ghostY }] }]}>
               <Text style={[styles.ghostText, { color: theme.text, fontWeight: theme.weight }]} numberOfLines={1}>
-                {lifted.line.kind === 'note' && lifted.line.recurringId === null ? stripMarks(lifted.line.raw) : lifted.line.description}
+                {!lifted.line ? tagLabel(lifted.tag!) : lifted.line.kind === 'note' && lifted.line.recurringId === null ? stripMarks(lifted.line.raw) : lifted.line.description}
               </Text>
-              {lifted.ids.size > 1 ? (
-                <Text style={[styles.ghostAmount, { color: theme.secondary, fontWeight: theme.weight }]}>{lifted.ids.size} righe</Text>
+              {!lifted.line || lifted.ids.size > 1 ? (
+                <Text style={[styles.ghostAmount, { color: theme.secondary, fontWeight: theme.weight }]}>{lifted.ids.size === 1 ? '1 riga' : `${lifted.ids.size} righe`}</Text>
               ) : lifted.line.amountCents !== null && (
                 <Text style={[styles.ghostAmount, { color: theme.text, fontWeight: theme.weight }]}>
                   {formatLineAmount(lifted.line.kind, lifted.line.amountCents, lifted.line.isEstimate, lifted.line.rangeCents)}

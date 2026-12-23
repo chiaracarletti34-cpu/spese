@@ -51,3 +51,47 @@ export function dropLines<L extends Movable>(items: ListItem<L>[], moving: L[], 
 /** Testo senza la sua "#categoria": trascinata altrove, comanda il titolo sopra. */
 export const withoutTag = (raw: string, tag: string | null) =>
   tag ? raw.replace(new RegExp(`\\s*#${tag}(?![\\p{L}\\p{N}_-])`, 'giu'), '').trim() : raw;
+
+/** Un pezzo di nota che si sposta intero: una categoria con le sue righe, oppure una riga libera (tag null). */
+export interface Block {
+  tag: string | null;
+  ids: number[];
+  blank: boolean;
+  start: number;
+  end: number;
+}
+
+function blocksOf<L extends Movable & { raw?: string }>(items: ListItem<L>[]): Block[] {
+  const out: Block[] = [];
+  items.forEach((it, i) => {
+    if (it.type === 'header') out.push({ tag: it.tag, ids: [], blank: false, start: i, end: i });
+    if (it.type !== 'line') return;
+    const last = out[out.length - 1];
+    if (!isFixed(it) && last?.tag && it.line.tag === last.tag) {
+      last.ids.push(it.line.id);
+      last.end = i;
+    } else out.push({ tag: null, ids: [it.line.id], blank: (it.line.raw ?? '').trim() === '', start: i, end: i });
+  });
+  return out;
+}
+
+/** Dove può andare una categoria intera: mai dentro un'altra, né tra le fisse. null = resta dov'è. */
+export function clampGroup<L extends Movable>(items: ListItem<L>[], tag: string, after: number): number | null {
+  const fixed = items.filter(isFixed).length;
+  const at = Math.max(after, fixed - 1);
+  const b = blocksOf(items).find((x) => at >= x.start && at <= x.end);
+  if (!b) return at;
+  if (b.tag === tag) return null;
+  return b.end - at <= at - b.start ? b.end : b.start - 1;
+}
+
+/** Pezzi della nota nel nuovo ordine, con la categoria "tag" sotto l'elemento "after". null = non cambia niente. */
+export function dropGroup<L extends Movable>(items: ListItem<L>[], tag: string, after: number): Block[] | null {
+  const at = clampGroup(items, tag, after);
+  const blocks = blocksOf(items);
+  const me = blocks.find((b) => b.tag === tag);
+  if (at === null || !me || at === me.start - 1) return null;
+  const rest = blocks.filter((b) => b !== me);
+  const n = rest.filter((b) => b.end <= at).length;
+  return [...rest.slice(0, n), me, ...rest.slice(n)];
+}

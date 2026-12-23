@@ -24,9 +24,11 @@ interface Props {
   selecting?: boolean;
   selected?: boolean;
   onToggleSelect?: () => void;
+  /** Pressione lunga: trascino tutta la categoria. */
+  onLongPress?: (pageY: number) => void;
 }
 
-export function GroupHeader({ tag, total, approx, color, theme, onSave, onFocus, date, onOpenDate, onDelete, selecting, selected, onToggleSelect }: Props) {
+export function GroupHeader({ tag, total, approx, color, theme, onSave, onFocus, date, onOpenDate, onDelete, selecting, selected, onToggleSelect, onLongPress }: Props) {
   // Testo in modifica; null = non sto modificando
   const [draft, setDraft] = useState<string | null>(null);
   const start = `${tagLabel(tag)}${date ? ` ${formatShortDate(date)}` : ''}`;
@@ -70,7 +72,13 @@ export function GroupHeader({ tag, total, approx, color, theme, onSave, onFocus,
 
   return (
     <Animated.View style={{ transform: [{ translateX: x }] }} {...pan.panHandlers}>
-      <Pressable onPress={selecting ? onToggleSelect : open} disabled={draft !== null} style={styles.head}>
+      <Pressable
+        onPress={selecting ? onToggleSelect : open}
+        onLongPress={(e) => onLongPress?.(e.nativeEvent.pageY)}
+        delayLongPress={350}
+        disabled={draft !== null}
+        style={styles.head}
+      >
         {selecting ? (
           <View style={[styles.selCircle, { borderColor: selected ? theme.accent : theme.faint }, selected && { backgroundColor: theme.accent }]}>
             {selected && <Text style={styles.selTick}>✓</Text>}

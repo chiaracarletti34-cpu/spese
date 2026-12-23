@@ -423,7 +423,7 @@ describe('trascinare una riga', () => {
       inst.measureInWindow = (cb: any) => (at < 0 ? cb(0, 100, 400, 2000) : cb(0, 100 + at * H, 400, H));
     }
     return (name: string) => 100 + H / 2 + H * its.findIndex((i) =>
-      (i.type === 'header' ? tagLabel(i.tag).toUpperCase() === name : i.type === 'line' && (i.line.description === name)));
+      (i.type === 'header' ? [tagLabel(i.tag), tagLabel(i.tag).toUpperCase()].includes(name) : i.type === 'line' && (i.line.description === name)));
   };
 
   /** Tiene premuta la riga "name" e la lascia subito sotto "under" (null = in cima). */
@@ -526,5 +526,39 @@ describe('trascinare una riga', () => {
     await dragTo('pizza', 'cinema');
     expect(note()).toEqual(['pizza', 'cinema', 'treno']);
     expect(texts(root.container)).toContain('2 selezionate');
+  });
+
+  describe('una categoria intera, dal titolo', () => {
+    const three = ['pizza 12', '#regali', 'libro 12', 'sciarpa 40', '#casa', 'sedia 30', 'luce 8'];
+
+    test('va sotto un\'altra, mai dentro', async () => {
+      await enter(...three);
+      await dragTo('Regali', 'luce');
+      expect(note()).toEqual(['pizza', 'CASA', 'sedia', 'luce', 'REGALI', 'libro', 'sciarpa']);
+      await dragTo('Regali', 'CASA'); // in mezzo a casa: si ferma prima
+      expect(note()).toEqual(['pizza', 'REGALI', 'libro', 'sciarpa', 'CASA', 'sedia', 'luce']);
+      expect(db.listMonth(DIC).find((l) => l.description === 'libro')!.tag).toBe('regali');
+    });
+
+    test('in cima: le voci libere sotto restano libere, staccate da uno spazio', async () => {
+      await enter(...three);
+      await dragTo('Regali', null);
+      expect(note()).toEqual(['REGALI', 'libro', 'sciarpa', '', 'pizza', 'CASA', 'sedia', 'luce']);
+      expect(db.listMonth(DIC).find((l) => l.description === 'pizza')!.tag).toBeNull();
+    });
+
+    test('lasciata dov\'era non cambia niente, e non si apre la modifica del nome', async () => {
+      await enter(...three);
+      const before = db.listMonth(DIC);
+      await dragTo('Regali', 'libro');
+      expect(db.listMonth(DIC)).toEqual(before);
+      expect(inst().filter((i) => i.props.submitBehavior === 'blurAndSubmit')).toHaveLength(0);
+    });
+
+    test('anche un titolo ancora vuoto, e le fisse restano in alto', async () => {
+      await enter('gas 30 ogni mese', '#regali', 'libro 12', '#viaggi 28-12');
+      await dragTo('Viaggi', null);
+      expect(note()).toEqual(['gas', 'VIAGGI 28', '', 'REGALI', 'libro']);
+    });
   });
 });
