@@ -21,7 +21,6 @@ export interface Totals {
   plannedHi: number;        // previste, scenario peggiore (massimo dei range)
   plannedOff: number;       // previste che ho deciso di non includere
   plannedIncome: number;    // entrate previste (positivo)
-  estimated: number;        // quota stimata delle spese del mese
   fixed: number;            // spese fisse del mese (pagate o no)
   fixedDue: number;         // fisse del mese ancora da pagare
   fixedOff: number;         // fisse che ho deciso di non contare
@@ -32,7 +31,7 @@ export interface Totals {
 export function monthTotals(lines: TotalsInput[]): Totals {
   const t: Totals = {
     spent: 0, spentHasEstimate: false, income: 0, incomeHasEstimate: false,
-    planned: 0, plannedHasEstimate: false, plannedLo: 0, plannedHi: 0, plannedOff: 0, plannedIncome: 0, estimated: 0, fixed: 0, fixedDue: 0, fixedOff: 0, spentOff: 0, incomeOff: 0,
+    planned: 0, plannedHasEstimate: false, plannedLo: 0, plannedHi: 0, plannedOff: 0, plannedIncome: 0, fixed: 0, fixedDue: 0, fixedOff: 0, spentOff: 0, incomeOff: 0,
   };
   for (const l of lines) {
     if (l.amountCents === null || l.kind === 'note' || l.kind === 'balance') continue;
@@ -52,7 +51,6 @@ export function monthTotals(lines: TotalsInput[]): Totals {
         t.spent += l.amountCents;
         t.spentHasEstimate ||= l.isEstimate;
       } else t.fixedDue += l.amountCents;
-      if (l.isEstimate) t.estimated += l.amountCents;
       continue;
     }
     if (l.kind === 'income') {
@@ -72,7 +70,6 @@ export function monthTotals(lines: TotalsInput[]): Totals {
       t.spent += l.amountCents;
       t.spentHasEstimate ||= l.isEstimate;
     }
-    if (l.isEstimate) t.estimated += l.amountCents;
   }
   return t;
 }

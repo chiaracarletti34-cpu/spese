@@ -35,8 +35,8 @@ export interface Line {
   pos?: number | null;
   /** Giorno scelto a mano dal calendario: non segue più la data della categoria. */
   ownDate?: boolean;
-  /** Stima "30-50": conto la più bassa (di base la più alta). */
-  low?: boolean;
+  /** Stima "30-50", cosa conto: 0 non scelto, 1 la più bassa, 2 la media, 3 la più alta (lib/estimate.ts). */
+  low?: number;
 }
 
 interface Row {
@@ -208,7 +208,7 @@ const toLine = (r: Row): Line => ({
   checkbox: r.checkbox ?? null,
   pos: r.pos ?? null,
   ownDate: r.own_date === 1,
-  low: r.low === 1,
+  low: r.low ?? 0,
   status: r.status as Status,
   notificationId: r.notification_id,
   createdAt: r.created_at,
@@ -273,7 +273,7 @@ export function restoreLine(l: Line) {
     `INSERT INTO lines (id, raw, kind, description, amount_cents, is_estimate, range_lo, range_hi, date, tag, status, notification_id, created_at, in_forecast, recurring_id, pos, own_date, low)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     l.id, l.raw, l.kind, l.description, l.amountCents, l.isEstimate ? 1 : 0,
-    l.rangeCents?.[0] ?? null, l.rangeCents?.[1] ?? null, l.date, l.tag, l.status, l.notificationId, l.createdAt, l.inForecast ? 1 : 0, l.recurringId, l.pos ?? null, l.ownDate ? 1 : 0, l.low ? 1 : 0,
+    l.rangeCents?.[0] ?? null, l.rangeCents?.[1] ?? null, l.date, l.tag, l.status, l.notificationId, l.createdAt, l.inForecast ? 1 : 0, l.recurringId, l.pos ?? null, l.ownDate ? 1 : 0, l.low ?? 0,
   );
   if (l.style) setLineStyle(l.id, l.style);
 }
@@ -523,8 +523,8 @@ export interface RecurringRule {
   unit: Unit;
   /** Per le settimanali: il primo giorno. */
   startDate: string | null;
-  /** Stima "30-50": conto la più bassa. */
-  low?: boolean;
+  /** Stima "30-50": cosa conto, come in Line. */
+  low?: number;
 }
 
 interface RuleRow {
@@ -547,7 +547,7 @@ const toRule = (r: RuleRow): RecurringRule => ({
   every: r.every ?? 1,
   unit: r.unit === 'week' || r.unit === 'day' ? r.unit : 'month',
   startDate: r.start_date ?? null,
-  low: r.low === 1,
+  low: r.low ?? 0,
 });
 
 /** Spese fisse attive, per giorno del mese. */
@@ -609,7 +609,7 @@ export function ensureRecurring(upTo: string): number[] {
           `INSERT INTO lines (raw, kind, description, amount_cents, is_estimate, range_lo, range_hi, date, tag, status, created_at, recurring_id, low)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'planned', ?, ?, ?)`,
           instanceRaw(r), r.kind, r.description, r.kind === 'note' ? null : r.amountCents, r.isEstimate ? 1 : 0,
-          r.rangeCents?.[0] ?? null, r.rangeCents?.[1] ?? null, date, r.tag, now, r.id, r.low ? 1 : 0,
+          r.rangeCents?.[0] ?? null, r.rangeCents?.[1] ?? null, date, r.tag, now, r.id, r.low ?? 0,
         );
         db.runSync('INSERT OR IGNORE INTO recurring_log (recurring_id, ym) VALUES (?, ?)', r.id, key);
         created.push(res.lastInsertRowId);
@@ -720,11 +720,10 @@ export function setSetting(key: string, value: string) {
   db.runSync('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value', key, value);
 }
 
-// ---------- Stime "30-50": ogni riga conta la più alta (di base) o la più bassa ----------
+// ---------- Stime "30-50": ogni riga conta la più alta, la più bassa o la media ----------
 
 /** Cambia la cifra che conta per questa riga. Una fissa cambia da questo mese in poi. */
-export function setCountsLow(l: Line, low: boolean) {
-  const v = low ? 1 : 0;
+export function setCounts(l: Line, v: number) {
   db.withTransactionSync(() => {
     db.runSync('UPDATE lines SET low = ? WHERE id = ?', v, l.id);
     if (l.recurringId !== null) {
@@ -735,11 +734,14 @@ export function setCountsLow(l: Line, low: boolean) {
   settleEstimates();
 }
 
-/** Ogni spesa "30-50" conta la cifra scelta, anche se l'ho appena scritta o modificata. */
+/** Ogni riga "30-50" conta la cifra scelta, anche se l'ho appena scritta o modificata. */
 export function settleEstimates() {
   db.runSync(
-    `UPDATE lines SET amount_cents = CASE WHEN low = 1 THEN range_lo ELSE range_hi END
-     WHERE kind = 'expense' AND range_lo IS NOT NULL AND range_hi IS NOT NULL`,
+    `UPDATE lines SET amount_cents = CASE kind WHEN 'income' THEN -1 ELSE 1 END *
+       CASE WHEN low = 1 OR (low = 0 AND kind = 'income') THEN range_lo
+            WHEN low = 2 THEN (range_lo + range_hi + 1) / 2
+            ELSE range_hi END
+     WHERE kind IN ('expense', 'income') AND range_lo IS NOT NULL AND range_hi IS NOT NULL`,
   );
 }
 

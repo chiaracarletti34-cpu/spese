@@ -76,7 +76,7 @@ describe('totali', () => {
     ]);
     expect(t).toEqual({
       spent: 7000, spentHasEstimate: true, income: 1000, incomeHasEstimate: false,
-      planned: 3500, plannedHasEstimate: true, plannedLo: 3500, plannedHi: 3500, plannedOff: 0, plannedIncome: 120000, estimated: 8500, fixed: 0, fixedDue: 0, fixedOff: 0, spentOff: 0, incomeOff: 0,
+      planned: 3500, plannedHasEstimate: true, plannedLo: 3500, plannedHi: 3500, plannedOff: 0, plannedIncome: 120000, fixed: 0, fixedDue: 0, fixedOff: 0, spentOff: 0, incomeOff: 0,
     });
   });
 });

@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState, type ComponentRef } from 'react';
 import { Animated, PanResponder, Platform, Pressable, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
 import type { Line } from '../db';
+import { countedCents, countsOf } from '../lib/estimate';
 import { formatLineAmount, formatNumber, formatShortDate } from '../lib/format';
 import { parseCents } from '../lib/parser';
 import type { ThemeWithWeight as Theme } from '../lib/theme';
@@ -44,8 +45,8 @@ interface Props {
   onOpenFixed?: () => void;
   /** Tocco sulla data: apre il calendario. */
   onOpenDate?: () => void;
-  /** Stima "30-50": tocco sotto la riga in modifica = conto la più bassa o la più alta. */
-  onToggleLow?: () => void;
+  /** Stima "30-50": tocco sulla scritta sotto la riga = la più alta, la più bassa, la media. */
+  onCounts?: () => void;
   /** Data accanto alla riga in modifica: apre il calendario (testo attuale). */
   onEditDate?: (text: string) => void;
   /** Campanella accanto alla riga in modifica: avviso di questa spesa (testo attuale). */
@@ -138,6 +139,7 @@ export function LineRow(props: Props) {
     }),
   ).current;
 
+  const counts = countsOf(line);
   const isNote = line.amountCents === null;
   // Le spese fisse hanno il loro stile (↻): niente arancione e niente pallino da confermare.
   const fixed = line.recurringId !== null;
@@ -187,9 +189,7 @@ export function LineRow(props: Props) {
     );
     // Riga vuota: campanella e ↻ solo quando ci scrivo qualcosa
     const canRepeat = (line.raw !== '' || draft.trim() !== '') && (line.kind === 'expense' || line.kind === 'income' || line.kind === 'note');
-    const range = line.kind === 'expense' ? line.rangeCents : null;
     content = (
-      <View>
       <View style={styles.editRow}>
         <View style={styles.flex}>{content}</View>
         {(line.kind === 'expense' || line.kind === 'income') && props.onEditDate && (
@@ -234,14 +234,6 @@ export function LineRow(props: Props) {
             <Text style={[styles.repeatIcon, { color: line.recurringId !== null ? theme.accent : theme.faint }]}>↻</Text>
           </Pressable>
         )}
-      </View>
-      {range && props.onToggleLow && (
-        <Pressable onPress={props.onToggleLow} hitSlop={8} style={styles.estimate}>
-          <Text style={[styles.date, { color: theme.secondary }]}>
-            {`stima: conto la più ${line.low ? 'bassa' : 'alta'}, ${formatNumber(line.low ? range[0] : range[1], true)} €`}
-          </Text>
-        </Pressable>
-      )}
       </View>
     );
   } else {
@@ -388,6 +380,23 @@ export function LineRow(props: Props) {
           <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: theme.highlight }]} />
         )}
         {content}
+        {line.rangeCents && (line.kind === 'expense' || line.kind === 'income') && (
+          // Stima con due cifre: sotto la riga, sempre visibile, quale conto
+          <Pressable
+            onPress={props.onCounts}
+            disabled={props.selecting || !props.onCounts}
+            hitSlop={6}
+            style={[
+              styles.estimate,
+              !editing && (props.selecting || line.checkbox != null) && styles.estimateIn,
+              excluded && !props.selecting && styles.excluded,
+            ]}
+          >
+            <Text style={[styles.date, { color: theme.secondary }]}>
+              {`conto la ${counts === 'media' ? '' : 'più '}${counts}: ${formatNumber(countedCents(line), true)} €`}
+            </Text>
+          </Pressable>
+        )}
       </Animated.View>
     </View>
   );
@@ -406,7 +415,8 @@ const styles = StyleSheet.create({
   amount: { fontSize: 17, fontVariant: ['tabular-nums'] },
   balanceText: { fontWeight: '600' },
   editRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  estimate: { alignSelf: 'flex-start', paddingBottom: 10 },
+  estimate: { alignSelf: 'flex-start', marginTop: -8, paddingBottom: 10 },
+  estimateIn: { marginLeft: 30 }, // allineata al nome quando c'è il pallino
   flex: { flex: 1 },
   repeatBtn: { paddingHorizontal: 4, paddingVertical: 2 },
   repeatIcon: { fontSize: 18 },

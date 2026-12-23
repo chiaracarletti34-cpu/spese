@@ -9,7 +9,7 @@ import { StatusBar } from 'expo-status-bar';
 import * as Clipboard from 'expo-clipboard';
 import {
   createRecurring, plannedForCalendar, setPositions, removeRecurrence, setDate, plannedFromIds, type CalendarItem, settleFixed, deleteBalances, deleteLine, ensureRecurring, listRecurring, stopRecurring, updateRecurring,
-  type RecurringRule, getSetting, setSetting, getLine, getRuleReminder, plannedOfRule, upcomingPlanned, setCheckbox, settlePlanned, setLineReminder, setRuleReminder, getTagColors, hasBalance, insertBalance, setInForecast, setTagColor, insertBlank, setCountsLow, settleEstimates, renameTag, clearPosition, applyTagTitle, deleteTagTitle, getTagTitles, tagTitleDate, insertLine, setCreatedAt, listMonth, listMovements, monthSummaries, restoreLine, setExactAmount, setStatus,
+  type RecurringRule, getSetting, setSetting, getLine, getRuleReminder, plannedOfRule, upcomingPlanned, setCheckbox, settlePlanned, setLineReminder, setRuleReminder, getTagColors, hasBalance, insertBalance, setInForecast, setTagColor, insertBlank, setCounts, settleEstimates, renameTag, clearPosition, applyTagTitle, deleteTagTitle, getTagTitles, tagTitleDate, insertLine, setCreatedAt, listMonth, listMovements, monthSummaries, restoreLine, setExactAmount, setStatus,
   updateLine, type Line, type MonthSummary, setLineStyle, setRuleSchedule, nextDateOfRule, hasDeletedAfter, ruleDay, takeDropped, twinsOf, snapshotRule, startRuleFrom,
 } from '../db';
 import { AccountSheet } from '../components/AccountSheet';
@@ -19,6 +19,7 @@ import { DayPicker } from '../components/DayPicker';
 import { CustomAlertSheet } from '../components/CustomAlertSheet';
 import { CustomRepeatSheet } from '../components/CustomRepeatSheet';
 import { RichInput, type RichApi } from '../components/RichInput';
+import { nextCounts } from '../lib/estimate';
 import { ALERT_OPTIONS, alertLabel, defaultAlerts, parseLineAlerts, startOf, type LineAlerts } from '../lib/alerts';
 import { getReminderConfig, setReminderConfig } from '../lib/settings';
 import { GroupHeader } from '../components/GroupHeader';
@@ -1393,8 +1394,8 @@ export default function NoteScreen() {
                 onMarkDone={() => markDone(item)}
                 onAmountText={(text) => changeAmount(item, text)}
                 onDateText={(text) => changeDate(item, text)}
-                onToggleLow={() => {
-                  setCountsLow(item, !item.low);
+                onCounts={() => {
+                  setCounts(item, nextCounts(item));
                   reload();
                 }}
                 onEditDate={(text) => dateFromRow(item, text)}
@@ -1441,11 +1442,6 @@ export default function NoteScreen() {
                   returnKeyType="done"
                   onSubmitEditing={submit}
                 />
-                {totals.estimated !== 0 && (
-                  <Text style={[styles.estimated, { color: theme.faint }]}>
-                    di cui stimati: ≈ {formatEuro(totals.estimated)}
-                  </Text>
-                )}
                 {/* Toccare lo spazio vuoto porta il cursore sulla riga nuova, come in Note. */}
                 <Pressable style={styles.tapArea} onPress={() => inputRef.current?.focus()} />
               </>
@@ -1728,5 +1724,4 @@ const styles = StyleSheet.create({
   fmtText: { fontSize: 18 },
   toolCircle: { width: 18, height: 18, borderRadius: 9, borderWidth: 1.5 },
   fmtDone: { fontSize: 16, fontWeight: '600' },
-  estimated: { fontSize: 13, paddingHorizontal: 20, paddingTop: 10, fontVariant: ['tabular-nums'] },
 });

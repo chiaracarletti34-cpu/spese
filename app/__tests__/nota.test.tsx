@@ -222,35 +222,41 @@ describe('data su qualsiasi riga', () => {
   });
 });
 
-describe('stime: cifra più bassa o più alta, riga per riga', () => {
-  const spent = (m = DIC) => db.monthSummaries().find((x) => x.ym === `${m.y}-${String(m.m).padStart(2, '0')}`)?.spent;
-  const foot = () => texts(root.container).match(/di cui stimati: ≈ [\d.,]+/)?.[0].replace(/\s+/g, ' ');
+describe('stime: ogni riga conta la più alta, la più bassa o la media', () => {
+  const month = (m = DIC) => db.monthSummaries().find((x) => x.ym === `${m.y}-${String(m.m).padStart(2, '0')}`);
+  const spent = (m = DIC) => month(m)?.spent;
   const GEN = { y: 2027, m: 1 };
 
-  test('ogni riga ha la sua scelta; il totale in fondo le somma tutte', async () => {
-    await enter('libri 30-50', 'abbonamento 20-25', 'pizza 12');
-    expect([foot(), spent()]).toEqual(['di cui stimati: ≈ 75,00', 8700]);
-    await tap('libri');
-    await tap('stima: conto la più alta, 50 €');
-    expect([foot(), spent()]).toEqual(['di cui stimati: ≈ 55,00', 6700]);
-    await enter('scarpe 60-90 il 28');
-    expect(spent()).toBe(15700);
-    await tap('stima: conto la più bassa, 30 €');
-    expect(spent()).toBe(17700);
+  test('la scritta è sotto ogni riga, sempre visibile, e gira solo la sua', async () => {
+    await enter('libri 12-20', 'abbonamento 20-25', 'pizza 12');
+    expect(spent()).toBe(5700);
+    await tap('conto la più alta: 20 €');
+    expect(spent()).toBe(4900);
+    await tap('conto la più bassa: 12 €');
+    expect(spent()).toBe(5300);
+    expect(texts(root.container)).toContain('conto la più alta: 25 €');
+    await tap('conto la media: 16 €');
+    expect(spent()).toBe(5700);
+    expect(texts(root.container)).not.toContain('di cui stimati');
   });
 
-  test('il saldo segue la scelta', async () => {
-    await enter('saldo 500', 'libri 30-50');
-    await tap('libri');
-    await tap('stima:');
+  test('le entrate partono dalla più bassa', async () => {
+    await enter('saldo 500', '+30-50 nonna');
     const { balanceAt } = require('../../lib/balance');
-    expect(balanceAt(db.listMovements(), '2026-12-31', true).value).toBe(47000);
+    const saldo = () => balanceAt(db.listMovements(), '2026-12-31', true).value;
+    expect(saldo()).toBe(53000);
+    await tap('conto la più bassa: 30 €');
+    expect(saldo()).toBe(54000);
+    await tap('conto la media: 40 €');
+    expect(saldo()).toBe(55000);
+    await tap('conto la più alta: 50 €');
+    expect(saldo()).toBe(53000);
   });
 
   test('modificando la riga la scelta resta', async () => {
     await enter('libri 30-50');
+    await tap('conto la');
     await tap('libri');
-    await tap('stima:');
     const field = () => inst().find((i) => i.props.submitBehavior === 'blurAndSubmit');
     await run(() => field().props.onChangeText('libri usati 20-60'));
     await run(() => field().props.onBlur({}));
@@ -260,17 +266,16 @@ describe('stime: cifra più bassa o più alta, riga per riga', () => {
   test('una fissa cambia da quel mese in poi', async () => {
     await enter('luce 40-60 ogni mese');
     expect([spent(), spent(GEN)]).toEqual([6000, 6000]);
-    await tap('luce');
-    await tap('stima:');
-    expect([spent(), spent(GEN)]).toEqual([4000, 4000]);
+    await tap('conto la');
+    await tap('conto la');
+    expect([spent(), spent(GEN)]).toEqual([5000, 5000]);
     db.ensureRecurring('2027-03');
     db.settleEstimates();
-    expect(spent({ y: 2027, m: 3 })).toBe(4000);
+    expect(spent({ y: 2027, m: 3 })).toBe(5000);
   });
 
-  test('con una sola cifra stimata non c\'è niente da scegliere', async () => {
-    await enter('cena ~30');
-    await tap('cena');
-    expect(texts(root.container)).not.toContain('stima:');
+  test('con una sola cifra non c\'è la scritta', async () => {
+    await enter('cena ~30', 'pizza 12');
+    expect(texts(root.container)).not.toContain('conto la');
   });
 });
