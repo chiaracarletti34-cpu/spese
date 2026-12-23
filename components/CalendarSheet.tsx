@@ -2,7 +2,7 @@
 // Da ogni anno: "Bilancio di fine anno".
 import { useEffect, useMemo, useState } from 'react';
 import { useSwipeMonth } from '../lib/useSwipeMonth';
-import { FlatList, Modal, Pressable, Share, StyleSheet, Text, TextInput, View } from 'react-native';
+import { FlatList, Modal, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { allLines, fixedForCalendar, listTrash, hasBalance, listMonth, listMovements, projectedFixed, type CalendarItem, type Line, type MonthSummary, type RecurringRule, type TrashItem } from '../db';
 import { balanceAt } from '../lib/balance';
@@ -13,7 +13,7 @@ import type { MonthRef } from '../lib/parser';
 import type { Theme } from '../lib/theme';
 import { NO_DAY } from '../lib/recurring';
 import { searchLines } from '../lib/search';
-import { monthText, type ShareLine } from '../lib/shareText';
+import { monthStatement, yearStatement, type StatementLine } from '../lib/statement';
 import { SearchResults } from './SearchResults';
 import { TrashView } from './TrashView';
 import { YearSummary } from './YearSummary';
@@ -133,20 +133,17 @@ export function CalendarSheet({ visible, selected, current, summaries, rules, pl
     }
     return { data, account };
   };
-  /** "Condividi": il mese che sto guardando, come testo, nel menu di condivisione del telefono. */
-  const shareMonth = (mr: MonthRef) => {
+  /** Righe dell'estratto conto: quelle del mese + le fisse non ancora create. */
+  const statementLines = (mr: MonthRef): StatementLine[] => {
     const ym = ymOf(mr);
     const noDay = new Set(rules.filter((r) => r.day === NO_DAY).map((r) => r.id));
-    const lines: ShareLine[] = [
+    return [
       ...listMonth(mr).map((l) => ({ ...l, noDate: l.recurringId !== null && noDay.has(l.recurringId) })),
-      // Mesi lontani: le fisse non ancora create
-      ...projectedFixed(ym).filter((f) => f.ym === ym).map((f, i): ShareLine => ({
-        id: -1 - i, raw: f.description, description: f.description, kind: f.amountCents >= 0 ? 'expense' : 'income',
-        amountCents: f.amountCents, isEstimate: f.isEstimate, rangeCents: null, date: `${ym}-${String(f.day).padStart(2, '0')}`,
-        tag: null, status: 'planned', recurringId: -1, inForecast: true, noDate: f.noDate,
+      ...projectedFixed(ym).filter((f) => f.ym === ym).map((f): StatementLine => ({
+        description: f.description, kind: f.amountCents >= 0 ? 'expense' : 'income', amountCents: f.amountCents, isEstimate: f.isEstimate,
+        date: `${ym}-${String(f.day).padStart(2, '0')}`, tag: null, status: 'planned', recurringId: -1, inForecast: true, noDate: f.noDate,
       })),
     ];
-    Share.share({ message: monthText(mr, lines) }).catch(() => {});
   };
   const [balanceView, setBalanceView] = useState<MonthRef | null>(null);
   useEffect(() => {
@@ -175,6 +172,7 @@ export function CalendarSheet({ visible, selected, current, summaries, rules, pl
         theme={theme}
         onBack={() => setBalanceView(null)}
         onOpenNote={() => onPick(balanceView)}
+        statement={() => monthStatement(balanceView.y, { m: balanceView.m, lines: statementLines(balanceView) })}
       />
     );
   } else if (yearView !== null) {
@@ -185,6 +183,7 @@ export function CalendarSheet({ visible, selected, current, summaries, rules, pl
         theme={theme}
         onBack={() => setYearView(null)}
         onPickMonth={onPick}
+        statement={() => yearStatement(yearView, Array.from({ length: 12 }, (_, i) => ({ m: i + 1, lines: statementLines({ y: yearView, m: i + 1 }) })))}
       />
     );
   } else if (dayView !== null) {
@@ -245,11 +244,6 @@ export function CalendarSheet({ visible, selected, current, summaries, rules, pl
           >
             <Text style={[styles.barBtn, { color: theme.text }]}>Oggi</Text>
           </Pressable>
-          {dayView !== null && trash === null && !searching && balanceView === null && yearView === null && (
-            <Pressable onPress={() => shareMonth(dayView)} hitSlop={12}>
-              <Text style={[styles.barBtn, { color: theme.orange }]}>Condividi</Text>
-            </Pressable>
-          )}
           <Pressable onPress={onClose} hitSlop={12}>
             <Text style={[styles.barBtn, styles.bold, { color: theme.orange }]}>Fine</Text>
           </Pressable>

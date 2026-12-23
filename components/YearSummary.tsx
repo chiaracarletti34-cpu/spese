@@ -7,6 +7,7 @@ import { formatEuro, formatNumber, monthName } from '../lib/format';
 import { tagColor, tagLabel } from '../lib/tags';
 import type { MonthRef } from '../lib/parser';
 import type { Theme } from '../lib/theme';
+import { ShareButton } from './ShareButton';
 
 interface Props {
   year: number;
@@ -14,12 +15,14 @@ interface Props {
   theme: Theme;
   onBack: () => void;
   onPickMonth: (m: MonthRef) => void;
+  /** Estratto conto dell'anno, da condividere. */
+  statement: () => string;
 }
 
 const round = (c: number) => `${formatNumber(Math.round(c / 100) * 100, true)} €`;
 const cap = (s: string) => s[0].toUpperCase() + s.slice(1);
 
-export function YearSummary({ year, current, theme, onBack, onPickMonth }: Props) {
+export function YearSummary({ year, current, theme, onBack, onPickMonth, statement }: Props) {
   // Fisse dei mesi non ancora creati: le aggiungo come previsione (stessa regola, stesso importo).
   const projected = useMemo(() => projectedFixed(`${year}-12`), [year]);
   const months = useMemo(() => {
@@ -130,6 +133,7 @@ export function YearSummary({ year, current, theme, onBack, onPickMonth }: Props
           ))}
         </>
       )}
+      <ShareButton theme={theme} name={`Spicci ${year}`} html={statement} />
     </ScrollView>
   );
 }

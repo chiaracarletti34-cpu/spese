@@ -4,6 +4,7 @@ import { formatNumber, monthName } from '../lib/format';
 import type { MonthBalanceData } from '../lib/monthBalance';
 import type { MonthRef } from '../lib/parser';
 import type { Theme } from '../lib/theme';
+import { ShareButton } from './ShareButton';
 
 export interface AccountView {
   today: number | null;      // saldo di oggi (solo mese corrente)
@@ -20,6 +21,8 @@ interface Props {
   theme: Theme;
   onBack: () => void;
   onOpenNote: () => void;
+  /** Estratto conto del mese, da condividere. */
+  statement: () => string;
 }
 
 const eur = (c: number) => `${formatNumber(Math.abs(c), true)} €`;
@@ -27,7 +30,7 @@ const round = (c: number) => `${formatNumber(Math.round(Math.abs(c) / 100) * 100
 const signed = (c: number) => `${c > 0 ? '+' : c < 0 ? '−' : ''}${eur(c)}`;
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
-export function MonthBalanceView({ month, data: d, account, theme, onBack, onOpenNote }: Props) {
+export function MonthBalanceView({ month, data: d, account, theme, onBack, onOpenNote, statement }: Props) {
   const pre = d.approx ? '≈ ' : '';
 
   const row = (label: string, value: string, opts: { color?: string; dot?: string; sub?: string; strong?: boolean } = {}) => (
@@ -121,6 +124,7 @@ export function MonthBalanceView({ month, data: d, account, theme, onBack, onOpe
       <Pressable onPress={onOpenNote} style={({ pressed }) => [styles.noteBtn, { backgroundColor: theme.card }, pressed && { opacity: 0.6 }]}>
         <Text style={[styles.noteBtnText, { color: theme.orange }]}>Apri la nota del mese</Text>
       </Pressable>
+      <ShareButton theme={theme} name={`Spicci ${monthName(month.m)} ${month.y}`} html={statement} />
     </ScrollView>
   );
 }

@@ -18,6 +18,10 @@ jest.mock('expo-sqlite', () => {
 });
 
 jest.mock('expo-clipboard', () => ({ setStringAsync: async () => {} }));
+jest.mock('../../lib/sharePdf', () => {
+  const sent: string[][] = [];
+  return { __sent: sent, sharePdf: async (html: string, name: string) => void sent.push([html, name]) };
+});
 jest.mock('expo-status-bar', () => ({ StatusBar: () => null }));
 jest.mock('react-native-safe-area-context', () => ({
   SafeAreaView: require('react-native').View,
@@ -876,39 +880,69 @@ describe('eliminati di recente', () => {
   });
 });
 
-describe('condividi il mese', () => {
-  const { Share } = require('react-native');
-  let sent: string[] = [];
-  let spy: any;
-  beforeEach(() => {
-    sent = [];
-    spy = jest.spyOn(Share, 'share').mockImplementation(async (c: any) => {
-      sent.push(c.message);
-      return { action: 'sharedAction' };
-    });
-  });
-  afterEach(() => spy.mockRestore());
+describe('estratto conto in PDF', () => {
+  const sent = () => (jest.requireMock('../../lib/sharePdf') as any).__sent as [string, string][];
+  beforeEach(() => void sent().splice(0));
+  /** Le celle di ogni riga di tabella, separate da "|". */
+  const cells = (html: string) => (html.match(/<tr[^>]*>.*?<\/tr>/gs) ?? []).map((r) =>
+    (r.match(/<t[dh][^>]*>.*?<\/t[dh]>/gs) ?? []).map((c) => c.replace(/<[^>]+>/g, '').trim()).join('|'));
 
-  test('come la nota, senza saldo, spazi e voci non contate; la data solo sulle previste', async () => {
-    await enter('saldo 500', 'luce 40 ogni mese', 'pizza 12', '**telefonare** a Marco', '', '#regali', 'libro 12', 'sciarpa 40 il 28', 'cinema 9 #svago');
+  test('dal bilancio del mese: tutte le voci in ordine di data, senza saldo, note e voci non contate', async () => {
+    await enter('saldo 500', 'luce 40 ogni mese', 'cena <Da Gino> 12', 'telefonare a Marco', '+300 ripetizioni', '#regali', 'sciarpa 40 il 28', 'libro 12 ieri', 'cinema 9 #svago');
     db.setInForecast(db.listMonth(DIC).find((l) => l.description === 'cinema')!.id, false);
     await tap('Dicembre');
+    expect(texts(root.container)).not.toContain('Condividi');
+    await tap('Bilancio');
     await tap('Condividi');
-    expect(sent).toEqual([
-      'Dicembre 2026\n\nFISSE\nluce 40,00 €\n\npizza 12,00 €\ntelefonare a Marco\n\nREGALI\nlibro 12,00 €\nsciarpa 40,00 € (28/12)\n\nSpeso 64,00 €\nDa spendere 40,00 €',
+    const [html, name] = sent()[0];
+    expect(name).toBe('Spicci dicembre 2026');
+    expect(cells(html).slice(2)).toEqual([
+      '09/12|libro|Regali|12,00|',
+      '10/12|luce|Fisse|40,00|',
+      '10/12|cena &lt;Da Gino&gt;||12,00|',
+      '10/12|ripetizioni|||300,00',
+      '28/12|sciarpa prevista|Regali|40,00|',
+      '|Totale||104,00|300,00',
+      'Regali|52,00 €|50%',
+      'Senza categoria|52,00 €|50%',
     ]);
+    expect(html).not.toMatch(/saldo|500|telefonare|cinema/i);
   });
 
-  test('il mese che guardo nel calendario, anche lontano: ci sono le fisse', async () => {
+  test('dal bilancio di fine anno: tutti i mesi, comprese le fisse che arrivano', async () => {
+    await enter('pizza 12', 'viaggio 100-200 il 10/3/2027');
+    await tap('Dicembre');
+    await tap('‹ 2026');
+    // un bilancio per ogni anno in elenco: tocco quello del 2026
+    const years = root.container.queryAll((i: any) => typeof i.props?.onClick === 'function' && texts(i).startsWith('Bilancio di fine anno')) as any[];
+    for (const y of years) {
+      await run(() => y.props.onClick({ stopPropagation() {}, nativeEvent: {} }));
+      if (texts(root.container).includes('Bilancio di fine anno 2026')) break;
+      await tap('‹ Calendario');
+    }
+    await tap('Condividi');
+    const [html, name] = sent()[0];
+    expect(name).toBe('Spicci 2026');
+    expect(html).toContain('<h1>Anno 2026</h1>');
+    expect(cells(html)).toContain('Dicembre|12,00||−12,00');
+    expect(cells(html)).toContain('10/12|pizza||12,00|');
+    expect(html).not.toContain('viaggio');
+  });
+
+  test('i totali sono gli stessi del bilancio, anche in un mese lontano', async () => {
     await enter('luce 40 ogni mese', 'netflix 12 ogni mese s.d.', 'viaggio 100-200 il 10/3/2027');
     for (const _ of [1, 2, 3]) await tap('›');
     await tap('Marzo');
+    await tap('Bilancio');
     await tap('Condividi');
-    expect(sent[0]).toBe('Marzo 2027\n\nFISSE\nluce 40,00 € (10/03)\nnetflix 12,00 €\n\nviaggio ≈ 100–200 € (10/03)\n\nDa spendere ≈ 252,00 €'.replace('\n\nDa', '\n\nSpeso 0,00 €\nDa'));
+    expect(cells(sent()[0][0]).slice(2)).toEqual([
+      '|netflix prevista|Fisse|12,00|', '10/03|viaggio prevista||≈ 200,00|', '10/03|luce prevista|Fisse|40,00|', '|Totale||≈ 252,00|',
+    ]);
   });
-});
 
-test('mese vuoto e fisse non ancora create', () => {
-  const { monthText } = require('../../lib/shareText');
-  expect(monthText({ y: 2027, m: 5 }, [])).toBe('Maggio 2027\n\nSpeso 0,00 €');
+  test('mese e anno vuoti', () => {
+    const { monthStatement, yearStatement } = require('../../lib/statement');
+    expect(monthStatement(2027, { m: 5, lines: [] })).toContain('Nessun movimento');
+    expect(yearStatement(2027, [{ m: 5, lines: [] }])).toContain('Nessun movimento');
+  });
 });
