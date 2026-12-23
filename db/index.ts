@@ -4,6 +4,7 @@ import type { ParsedLine } from '../lib/parser';
 import { monthBounds, todayIso } from '../lib/dates';
 import type { Movement } from '../lib/balance';
 import { NO_DAY, byDate, instanceDate, instanceRaw, ruleOccurrences, ymOf, type Unit } from '../lib/recurring';
+import { followsTitle, type TagTitle } from '../lib/tagTitle';
 import type { MonthRef } from '../lib/parser';
 
 /** "planned" = spesa prevista non ancora segnata come fatta; "done" = fatta (o nota). */
@@ -50,8 +51,8 @@ interface Row {
 
 const db = SQLite.openDatabaseSync('spese.db');
 
-// La 15 è stata usata per una prova poi tolta: la prossima modifica al database deve essere la 16.
-const SCHEMA_VERSION = 14;
+// La 15 è stata usata per una prova poi tolta: dalla 14 si passa alla 16.
+const SCHEMA_VERSION = 16;
 
 export function initDb() {
   const v = db.getFirstSync<{ user_version: number }>('PRAGMA user_version')?.user_version ?? 0;
@@ -163,6 +164,10 @@ export function initDb() {
     // v14: fisse settimanali (unit = 'week', start_date = primo giorno, poi ogni 7·every giorni)
     db.execSync("ALTER TABLE recurring ADD COLUMN unit TEXT NOT NULL DEFAULT 'month';");
     db.execSync('ALTER TABLE recurring ADD COLUMN start_date TEXT;');
+  }
+  if (v < 16) {
+    // v16: titoli delle categorie scritti da soli ("#regali"), mese per mese, con la data se sono previsti ("#regali il 28")
+    db.execSync('CREATE TABLE IF NOT EXISTS tag_titles (ym TEXT NOT NULL, tag TEXT NOT NULL, date TEXT, PRIMARY KEY (ym, tag));');
   }
   if (v < SCHEMA_VERSION) db.execSync(`PRAGMA user_version = ${SCHEMA_VERSION};`);
 }
@@ -364,6 +369,73 @@ export function getTagColors(): Record<string, string> {
 
 export function setTagColor(tag: string, color: string) {
   db.runSync('INSERT INTO tag_colors (tag, color) VALUES (?, ?) ON CONFLICT(tag) DO UPDATE SET color = excluded.color', tag, color);
+}
+
+// ---------- Titoli delle categorie ----------
+
+/** Titoli scritti da soli in un mese ("2026-12"): categoria → data, o null se non ne hanno una. */
+export function getTagTitles(ym: string): Map<string, string | null> {
+  return new Map(
+    db.getAllSync<{ tag: string; date: string | null }>('SELECT tag, date FROM tag_titles WHERE ym = ? ORDER BY rowid', ym).map((r) => [r.tag, r.date]),
+  );
+}
+
+export function deleteTagTitle(ym: string, tag: string) {
+  db.runSync('DELETE FROM tag_titles WHERE ym = ? AND tag = ?', ym, tag);
+}
+
+function setTagTitle(ym: string, tag: string, date: string | null) {
+  db.runSync('INSERT INTO tag_titles (ym, tag, date) VALUES (?, ?, ?) ON CONFLICT(ym, tag) DO UPDATE SET date = excluded.date', ym, tag, date);
+}
+
+/** Data che il titolo dà alle voci: solo finché quel giorno deve ancora arrivare. */
+export function tagTitleDate(ym: string, tag: string | null, today: string): string | null {
+  const date = tag ? getTagTitles(ym).get(tag) ?? null : null;
+  return date && date > today ? date : null;
+}
+
+/**
+ * "#regali il 28" scritto nella pagina "ym": crea il titolo e le voci sotto prendono quella data.
+ * Restano ferme le fisse e le voci con una data loro. Con "oggi" (o un giorno passato) la data si toglie.
+ * Restituisce le righe cambiate (com'erano prima) e come annullare.
+ */
+export function applyTagTitle(ym: string, { tag, date }: TagTitle, today: string): { changed: Line[]; undo: () => void } {
+  const to = date ? ymOf(date) : ym;
+  const yms = [...new Set([ym, to])];
+  const before = yms.map((m) => ({ m, had: getTagTitles(m).has(tag), date: getTagTitles(m).get(tag) ?? null }));
+  const changed: Line[] = [];
+  const dateBack = (l: Line) => db.runSync('UPDATE lines SET date = ?, status = ? WHERE id = ?', l.date, l.status, l.id);
+  db.withTransactionSync(() => {
+    if (!date) {
+      // solo il titolo: se c'era già resta com'è
+      if (!before[0].had) setTagTitle(ym, tag, null);
+      return;
+    }
+    for (const m of yms) {
+      const old = tagTitleDate(m, tag, today);
+      for (const l of listMonth({ y: Number(m.slice(0, 4)), m: Number(m.slice(5, 7)) })) {
+        if (l.tag !== tag || l.recurringId !== null || (l.kind !== 'expense' && l.kind !== 'income')) continue;
+        // Data tolta: tornano a oggi solo le voci che l'avevano presa dal titolo
+        if (!followsTitle(l, old) || (date <= today && l.date !== old)) continue;
+        const status: Status = date > today ? 'planned' : 'done';
+        if (l.date === date && l.status === status) continue;
+        changed.push(l);
+        dateBack({ ...l, date, status });
+      }
+    }
+    if (to !== ym) deleteTagTitle(ym, tag);
+    setTagTitle(to, tag, date > today ? date : null);
+  });
+  return {
+    changed,
+    undo: () => db.withTransactionSync(() => {
+      changed.forEach(dateBack);
+      for (const b of before) {
+        if (b.had) setTagTitle(b.m, tag, b.date);
+        else deleteTagTitle(b.m, tag);
+      }
+    }),
+  };
 }
 
 export function setInForecast(id: number, on: boolean) {

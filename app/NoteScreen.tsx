@@ -9,7 +9,7 @@ import { StatusBar } from 'expo-status-bar';
 import * as Clipboard from 'expo-clipboard';
 import {
   createRecurring, plannedForCalendar, setPositions, removeRecurrence, setDate, plannedFromIds, type CalendarItem, settleFixed, deleteBalances, deleteLine, ensureRecurring, listRecurring, stopRecurring, updateRecurring,
-  type RecurringRule, getSetting, setSetting, getLine, getRuleReminder, plannedOfRule, upcomingPlanned, setCheckbox, settlePlanned, setLineReminder, setRuleReminder, getTagColors, hasBalance, insertBalance, setInForecast, setTagColor, insertBlank, insertLine, setCreatedAt, listMonth, listMovements, monthSummaries, restoreLine, setExactAmount, setStatus,
+  type RecurringRule, getSetting, setSetting, getLine, getRuleReminder, plannedOfRule, upcomingPlanned, setCheckbox, settlePlanned, setLineReminder, setRuleReminder, getTagColors, hasBalance, insertBalance, setInForecast, setTagColor, insertBlank, applyTagTitle, deleteTagTitle, getTagTitles, tagTitleDate, insertLine, setCreatedAt, listMonth, listMovements, monthSummaries, restoreLine, setExactAmount, setStatus,
   updateLine, type Line, type MonthSummary, setLineStyle, setRuleSchedule, nextDateOfRule, hasDeletedAfter, ruleDay, takeDropped, twinsOf, snapshotRule, startRuleFrom,
 } from '../db';
 import { AccountSheet } from '../components/AccountSheet';
@@ -37,7 +37,7 @@ import { fixedStartDate, spentDate, reparse, statusAfterEdit, statusForNew } fro
 import { formatEuro, formatMonth, formatNumber, formatShortDate, monthName } from '../lib/format';
 import { cancelReminder, onReminderOpened, resyncAll, syncReminder } from '../lib/notifications';
 import { rawWithAmount } from '../lib/reminder';
-import { parseLine, type MonthRef } from '../lib/parser';
+import { parseLine, type MonthRef, type ParsedLine } from '../lib/parser';
 import { hasLineBreak, splitPasted } from '../lib/paste';
 import { monthTotals } from '../lib/totals';
 import { textStyleFor, type StyleKey } from '../lib/textStyle';
@@ -46,14 +46,17 @@ import { stripMarks } from '../lib/rich';
 /** Id della barra sopra la tastiera (grassetto, corsivo…). */
 /** Altezza della barra sopra la tastiera. */
 const BAR_H = 47;
+import { followsTitle, parseTagTitle, type TagTitle } from '../lib/tagTitle';
 import { blankSpot, isBlank } from '../lib/blank';
-import { groupLines, type ListItem } from '../lib/tags';
+import { groupLines, tagLabel, type ListItem } from '../lib/tags';
 import { useTheme } from '../lib/theme';
 
 interface ToastState { message: string; actionLabel?: string; onAction?: () => void }
 
 const TOAST_MS = 4000;
 const NONE: ReadonlySet<number> = new Set();
+/** "2026-12" */
+const ymOfMonth = (m: MonthRef) => `${m.y}-${String(m.m).padStart(2, '0')}`;
 
 export default function NoteScreen() {
   const theme = useTheme();
@@ -77,6 +80,7 @@ export default function NoteScreen() {
   const [rules, setRules] = useState<RecurringRule[]>(() => listRecurring());
   const [fixedOpen, setFixedOpen] = useState(false);
   const [tagColors, setTagColors] = useState<Record<string, string>>(() => getTagColors());
+  const [tagTitles, setTagTitles] = useState<ReadonlyMap<string, string | null>>(new Map());
   const listRef = useRef<FlatList<ListItem<Line>>>(null);
   const inputRef = useRef<ComponentRef<typeof TextInput>>(null);
   const toastTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -85,12 +89,13 @@ export default function NoteScreen() {
     settleFixed(todayIso());
     settlePlanned(todayIso()); // arrivato il giorno, una prevista conta come fatta
     setLines(listMonth(month));
+    setTagTitles(getTagTitles(ymOfMonth(month)));
     setMovements(listMovements());
   }, [month]);
   useEffect(reload, [reload]);
 
   // Righe senza categoria prima, poi un titolo per ogni "#categoria".
-  const items = useMemo(() => groupLines(lines, NONE, tagColors), [lines, tagColors]);
+  const items = useMemo(() => groupLines(lines, NONE, tagColors, tagTitles), [lines, tagColors, tagTitles]);
   // Fisse "senza data" (s.d.)
   const noDayRules = useMemo(() => new Set(rules.filter((r) => r.day === NO_DAY).map((r) => r.id)), [rules]);
 
@@ -496,7 +501,7 @@ export default function NoteScreen() {
   };
   // Campanella nella riga in modifica: salvo il testo, poi avviso; senza data futura prima il giorno.
   // Mini calendario aperto: per l'avviso (bell) o per il ↻ (repeat); id null = riga nuova in fondo.
-  const [dayPick, setDayPick] = useState<{ mode: 'bell' | 'repeat' | 'saldo' | 'date'; id: number | null; y: number; start?: string } | null>(null);
+  const [dayPick, setDayPick] = useState<{ mode: 'bell' | 'repeat' | 'saldo' | 'date' | 'tag'; id: number | null; y: number; start?: string; tag?: string } | null>(null);
   const bellFromRow = (line: Line, text: string, y: number) => {
     endEdit(line, text);
     const l = getLine(line.id);
@@ -520,6 +525,10 @@ export default function NoteScreen() {
     const pick = dayPick;
     setDayPick(null);
     if (!pick) return;
+    if (pick.mode === 'tag') {
+      if (pick.tag) saveTitle({ tag: pick.tag, date: iso });
+      return;
+    }
     const dateText = `${formatShortDate(iso)}/${iso.slice(0, 4)}`;
     // Dopo la chiusura del calendario apro il menu (avviso o frequenza).
     const later = (f: () => void) => setTimeout(f, 400);
@@ -789,13 +798,59 @@ export default function NoteScreen() {
     showToast({ message: selectedLines.length === 1 ? 'Riga copiata' : `${selectedLines.length} righe copiate` });
   };
 
+  /** Voce nuova senza data in una categoria prevista: prende la data del titolo. */
+  const withTitleDate = (p: ParsedLine): ParsedLine => {
+    if (p.hasExplicitDate || p.recurring || (p.kind !== 'expense' && p.kind !== 'income')) return p;
+    const date = tagTitleDate(ymOfMonth(month), p.tag, todayIso());
+    return date ? { ...p, date } : p;
+  };
+
   /** Ultima fissa creata in automatico: l'avviso offre "Non fissa" per tornare a una riga normale. */
   const lastAutoFixed = useRef<{ ruleId: number; ym: string } | null>(null);
+
+  /** "#regali" o "#regali il 28": titolo della categoria, con la data per tutte le voci sotto. Restituisce l'avviso. */
+  const applyTitle = (t: TagTitle): ToastState => {
+    const today = todayIso();
+    const had = getTagTitles(ymOfMonth(month)).get(t.tag) ?? null;
+    const { changed, undo } = applyTagTitle(ymOfMonth(month), t, today);
+    changed.forEach((l) => sync(l.id));
+    const name = tagLabel(t.tag);
+    const m = t.date ? monthOf(t.date) : month;
+    const where = sameMonth(m, month) ? '' : `, in ${monthName(m.m)}${m.y !== month.y ? ` ${m.y}` : ''}`;
+    const message = !t.date ? `Categoria ${name}`
+      : t.date > today ? `${name}: tutto previsto per il ${formatShortDate(t.date)}${where}`
+      : had ? `${name}: data tolta` : `Categoria ${name}`;
+    return {
+      message,
+      actionLabel: 'Annulla',
+      onAction: () => {
+        undo();
+        changed.forEach((l) => sync(l.id));
+        reload();
+        setToast(null);
+      },
+    };
+  };
+  /** "from" = la riga che è diventata il titolo: con Annulla torna. */
+  const saveTitle = (t: TagTitle, from?: Line) => {
+    const done = applyTitle(t);
+    reload();
+    showToast({
+      ...done,
+      onAction: () => {
+        if (from) restoreLine(from);
+        done.onAction?.();
+        if (from) sync(from.id);
+      },
+    });
+  };
 
   /** Salva una riga di testo. Restituisce cosa mostrare nell'avviso (se serve). */
   const addOne = (text: string): string | null => {
     lastAutoFixed.current = null;
-    const p = parseLine(text, new Date(), month);
+    const title = parseTagTitle(text, new Date(), month);
+    if (title) return applyTitle(title).message;
+    let p = parseLine(text, new Date(), month);
     if (p.recurring && (p.kind === 'expense' || p.kind === 'income' || p.kind === 'note')) {
       // Spesa fissa (o promemoria fisso senza cifra): salvo la regola, le righe dei mesi le genera refreshFixed.
       // Ogni mese: parte dal mese scritto ("5 ottobre") o, se c'è solo il giorno, da quello che sto guardando.
@@ -811,6 +866,7 @@ export default function NoteScreen() {
       const what = p.kind === 'note' ? 'Promemoria fisso' : 'Fissa';
       return `${what}: ${p.description || 'spesa'}, ${ruleLabel(day, p.every, ymOf(rp.date), p.unit, rp.date)}`;
     }
+    p = withTitleDate(p);
     const id = insertLine(p, statusForNew(p, todayIso()));
     if (p.time || pendingAlerts) {
       // "alle 15" scritto e/o avviso scelto dalla barra
@@ -844,6 +900,7 @@ export default function NoteScreen() {
       // testo senza "il 10": la data è salvata a parte, così una modifica successiva non la sposta al mese dopo
       if (spentOn !== p.date) p = { ...p, date: spentOn, raw: instanceRaw({ ...p, kind: p0.kind, amountCents: p0.amountCents }) };
     }
+    if (kind === 'planned') p = withTitleDate(p);
     const before = new Set(listMonth(month).map((l) => l.id));
     let date = p.date;
     if (p.recurring) {
@@ -878,7 +935,7 @@ export default function NoteScreen() {
 
   /** Invio senza testo: resta una riga vuota, come in Note. Da lì il mese tiene l'ordine che si vede. */
   const addBlank = () => {
-    const shown = groupLines(listMonth(month), NONE).flatMap((it) => (it.type === 'line' ? [it.line] : []));
+    const shown = groupLines(listMonth(month), NONE, {}, getTagTitles(ymOfMonth(month))).flatMap((it) => (it.type === 'line' ? [it.line] : []));
     const { tag, index } = blankSpot(shown);
     const id = insertBlank(parseLine('', new Date(), month).date, tag);
     const order = shown.map((l) => l.id);
@@ -892,6 +949,12 @@ export default function NoteScreen() {
   const submit = () => {
     const text = draft.trim();
     if (!text) return addBlank();
+    const title = parseTagTitle(text, new Date(), month);
+    if (title) {
+      const done = applyTitle(title);
+      afterAdd();
+      return showToast(done);
+    }
     // "ogni 15 del mese regali" senza cifra: non la salvo come nota muta, chiedo l'importo e lascio il testo.
     const check = parseLine(text, new Date(), month);
     const msg = addOne(text);
@@ -950,13 +1013,31 @@ export default function NoteScreen() {
     const t = text.trim();
     if (t === row.raw) return;
     if (!t) return remove(row);
+    const title = row.recurringId === null ? parseTagTitle(t, new Date(), month) : null;
+    if (title) {
+      // la riga è diventata il titolo di una categoria
+      cancelReminder(row);
+      deleteLine(row.id);
+      return saveTitle(title, row);
+    }
     let line = row;
     if (isBlank(row)) {
       // Scritto in una riga vuota: è una voce nuova, con la data di adesso, al posto dello spazio
       line = { ...row, createdAt: new Date().toISOString(), date: parseLine('', new Date(), month).date };
       setCreatedAt(line.id, line.createdAt);
     }
-    const p = reparse(line, t);
+    let p = reparse(line, t);
+    // Ho cambiato categoria: se la data non l'ho scelta io, segue il titolo nuovo (o torna a oggi se veniva da quello vecchio)
+    let moved = false;
+    if (p.tag !== line.tag && line.recurringId === null && !p.hasExplicitDate) {
+      const old = tagTitleDate(ymOf(line.date), line.tag, todayIso());
+      if (isBlank(row) || followsTitle(line, old)) {
+        const plain = { ...p, date: old && line.date === old ? parseLine('', new Date(), month).date : p.date };
+        const next = withTitleDate(plain);
+        moved = next.date !== p.date;
+        p = next;
+      }
+    }
     // Ho aggiunto "ogni mese" (o simili) a una riga normale: diventa una spesa fissa ↻ a partire dal suo giorno.
     if (p.recurring && line.recurringId === null && (p.kind === 'expense' || p.kind === 'income' || p.kind === 'note')) {
       cancelReminder(line);
@@ -980,7 +1061,7 @@ export default function NoteScreen() {
       startFixedFrom(line, p.date, undoFixed);
       return;
     }
-    updateLine(line.id, p, statusAfterEdit(line, p, todayIso()));
+    updateLine(line.id, p, moved ? statusForNew(p, todayIso()) : statusAfterEdit(line, p, todayIso()));
     if (p.kind === 'balance') setHasAccount(true);
     if (p.time) {
       // ora scritta nel testo: la tengo per gli avvisi (gli avvisi scelti restano)
@@ -1202,6 +1283,12 @@ export default function NoteScreen() {
                     approx={it.approx}
                     color={it.color}
                     theme={theme}
+                    date={it.date && it.date > today ? it.date : null}
+                    onOpenDate={() => setDayPick({ mode: 'tag', id: null, y: 0, start: it.date ?? undefined, tag: it.tag })}
+                    onDelete={it.empty && tagTitles.has(it.tag) ? () => {
+                      deleteTagTitle(ymOfMonth(month), it.tag);
+                      reload();
+                    } : undefined}
                     onPickColor={(c) => {
                       setTagColor(it.tag, c);
                       setTagColors(getTagColors());
@@ -1421,7 +1508,7 @@ export default function NoteScreen() {
       <DayPicker
         key={dayPick ? `dp${dayPick.mode}${dayPick.id}` : 'dp'}
         visible={dayPick !== null}
-        title={dayPick?.mode === 'repeat' ? 'Che giorno?' : dayPick?.mode === 'saldo' ? 'Di che giorno è il saldo?' : undefined}
+        title={dayPick?.mode === 'repeat' || dayPick?.mode === 'tag' ? 'Che giorno?' : dayPick?.mode === 'saldo' ? 'Di che giorno è il saldo?' : undefined}
         allowPast={dayPick?.mode === 'repeat' || dayPick?.mode === 'saldo' || dayPick?.mode === 'date'}
         onTyped={
           dayPick?.mode === 'date'

@@ -26,7 +26,7 @@ interface Groupable {
 
 export type ListItem<L> =
   | { type: 'line'; line: L }
-  | { type: 'header'; tag: string; total: number; approx: boolean; color: string }
+  | { type: 'header'; tag: string; total: number; approx: boolean; color: string; date: string | null; empty: boolean }
   | { type: 'fixedHeader'; total: number; approx: boolean };
 
 /**
@@ -37,6 +37,8 @@ export function groupLines<L extends Groupable>(
   lines: L[],
   excluded: ReadonlySet<number>,
   chosen: Record<string, string> = {},
+  /** Titoli scritti da soli ("#regali"), con la loro data: si vedono anche senza voci. */
+  titles: ReadonlyMap<string, string | null> = new Map(),
 ): ListItem<L>[] {
   const fixed: L[] = [];
   const loose: L[] = [];
@@ -51,11 +53,12 @@ export function groupLines<L extends Groupable>(
   }
   // Categoria rimasta con sole righe vuote: niente titolo, gli spazi tornano tra le righe libere
   for (const [tag, ls] of groups) {
-    if (ls.every((l) => l.raw === '')) {
+    if (!titles.has(tag) && ls.every((l) => l.raw === '')) {
       loose.push(...ls);
       groups.delete(tag);
     }
   }
+  for (const tag of titles.keys()) if (!groups.has(tag)) groups.set(tag, []);
   const items: ListItem<L>[] = [];
   if (fixed.length) {
     let total = 0;
@@ -77,7 +80,10 @@ export function groupLines<L extends Groupable>(
       total += l.amountCents;
       approx ||= l.isEstimate;
     }
-    items.push({ type: 'header', tag, total, approx, color: tagColor(tag, chosen) });
+    items.push({
+      type: 'header', tag, total, approx, color: tagColor(tag, chosen),
+      date: titles.get(tag) ?? null, empty: ls.every((l) => l.raw === ''),
+    });
     for (const line of ls) items.push({ type: 'line', line });
   }
   return items;
