@@ -227,16 +227,19 @@ describe('stime: ogni riga conta la più alta, la più bassa o la media', () => 
   const spent = (m = DIC) => month(m)?.spent;
   const GEN = { y: 2027, m: 1 };
 
-  test('la scritta è sotto ogni riga, sempre visibile, e gira solo la sua', async () => {
+  test('la scritta c\'è solo sulla riga aperta, e gira solo la sua', async () => {
     await enter('libri 12-20', 'abbonamento 20-25', 'pizza 12');
     expect(spent()).toBe(5700);
+    expect(texts(root.container)).not.toContain('conto la');
+    await tap('libri');
     await tap('conto la più alta: 20 €');
     expect(spent()).toBe(4900);
     await tap('conto la più bassa: 12 €');
     expect(spent()).toBe(5300);
-    expect(texts(root.container)).toContain('conto la più alta: 25 €');
     await tap('conto la media: 16 €');
     expect(spent()).toBe(5700);
+    await tap('abbonamento');
+    expect(texts(root.container)).toContain('conto la più alta: 25 €');
     expect(texts(root.container)).not.toContain('di cui stimati');
   });
 
@@ -245,6 +248,7 @@ describe('stime: ogni riga conta la più alta, la più bassa o la media', () => 
     const { balanceAt } = require('../../lib/balance');
     const saldo = () => balanceAt(db.listMovements(), '2026-12-31', true).value;
     expect(saldo()).toBe(53000);
+    await tap('nonna');
     await tap('conto la più bassa: 30 €');
     expect(saldo()).toBe(54000);
     await tap('conto la media: 40 €');
@@ -255,8 +259,8 @@ describe('stime: ogni riga conta la più alta, la più bassa o la media', () => 
 
   test('modificando la riga la scelta resta', async () => {
     await enter('libri 30-50');
-    await tap('conto la');
     await tap('libri');
+    await tap('conto la');
     const field = () => inst().find((i) => i.props.submitBehavior === 'blurAndSubmit');
     await run(() => field().props.onChangeText('libri usati 20-60'));
     await run(() => field().props.onBlur({}));
@@ -266,6 +270,7 @@ describe('stime: ogni riga conta la più alta, la più bassa o la media', () => 
   test('una fissa cambia da quel mese in poi', async () => {
     await enter('luce 40-60 ogni mese');
     expect([spent(), spent(GEN)]).toEqual([6000, 6000]);
+    await tap('luce');
     await tap('conto la');
     await tap('conto la');
     expect([spent(), spent(GEN)]).toEqual([5000, 5000]);
@@ -276,6 +281,7 @@ describe('stime: ogni riga conta la più alta, la più bassa o la media', () => 
 
   test('con una sola cifra non c\'è la scritta', async () => {
     await enter('cena ~30', 'pizza 12');
+    await tap('cena');
     expect(texts(root.container)).not.toContain('conto la');
   });
 });

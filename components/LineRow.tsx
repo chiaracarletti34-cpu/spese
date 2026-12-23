@@ -45,7 +45,7 @@ interface Props {
   onOpenFixed?: () => void;
   /** Tocco sulla data: apre il calendario. */
   onOpenDate?: () => void;
-  /** Stima "30-50": tocco sulla scritta sotto la riga = la più alta, la più bassa, la media. */
+  /** Stima "30-50": tocco sulla scritta sotto la riga aperta = la più alta, la più bassa, la media. */
   onCounts?: () => void;
   /** Data accanto alla riga in modifica: apre il calendario (testo attuale). */
   onEditDate?: (text: string) => void;
@@ -380,17 +380,13 @@ export function LineRow(props: Props) {
           <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: theme.highlight }]} />
         )}
         {content}
-        {line.rangeCents && (line.kind === 'expense' || line.kind === 'income') && (
-          // Stima con due cifre: sotto la riga, sempre visibile, quale conto
+        {editing && line.rangeCents && (line.kind === 'expense' || line.kind === 'income') && (
+          // Stima con due cifre: sotto la riga aperta (con la tastiera), quale conto
           <Pressable
             onPress={props.onCounts}
-            disabled={props.selecting || !props.onCounts}
-            hitSlop={6}
-            style={[
-              styles.estimate,
-              !editing && (props.selecting || line.checkbox != null) && styles.estimateIn,
-              excluded && !props.selecting && styles.excluded,
-            ]}
+            disabled={!props.onCounts}
+            hitSlop={8}
+            style={styles.estimate}
           >
             <Text style={[styles.date, { color: theme.secondary }]}>
               {`conto la ${counts === 'media' ? '' : 'più '}${counts}: ${formatNumber(countedCents(line), true)} €`}
@@ -416,7 +412,6 @@ const styles = StyleSheet.create({
   balanceText: { fontWeight: '600' },
   editRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   estimate: { alignSelf: 'flex-start', marginTop: -8, paddingBottom: 10 },
-  estimateIn: { marginLeft: 30 }, // allineata al nome quando c'è il pallino
   flex: { flex: 1 },
   repeatBtn: { paddingHorizontal: 4, paddingVertical: 2 },
   repeatIcon: { fontSize: 18 },
